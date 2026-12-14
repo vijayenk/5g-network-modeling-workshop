@@ -7,6 +7,12 @@ classdef CSIModel
             K = size(cube,1); N = size(cube,2); R = size(cube,3);
             w = waveform.PrecodingMatrix(:,1);
             projected = selection.ProjectTx;
+            original = projected && isfield(result,'OriginalCSI');
+            if isfield(result,'TxWeightsPerSymbol'), w=result.TxWeightsPerSymbol(:,selection.Symbol+1); end
+            if original
+                fullCube=result.OriginalCSI;
+                cube=fullCube(:,:,:,selection.Tx);
+            end
             sc = selection.Subcarrier+1;
             sym = selection.Symbol+1;
             rx = selection.Rx;
@@ -21,7 +27,7 @@ classdef CSIModel
                 symbols = slot*14+(1:min(14,N-slot*14));
             end
             multiplier = 1;
-            if projected
+            if projected && ~original
                 multiplier = conj(w(tx));
             end
             s.Dimensions = [K N R 1];
@@ -35,7 +41,10 @@ classdef CSIModel
             switch selection.View
                 case 'Rx by Tx indices'
                     h = reshape(cube(sc,sym,:),R,1);
-                    if projected
+                    if original
+                        s.Matrix=reshape(fullCube(sc,sym,:,:),R,numel(w)); s.X=1:numel(w);
+                        s.XLabel='Original helper Tx index (one-based)';
+                    elseif projected
                         s.Matrix = h*w';
                         s.X = 1:numel(w);
                         s.XLabel = 'Projected Tx index (one-based)';

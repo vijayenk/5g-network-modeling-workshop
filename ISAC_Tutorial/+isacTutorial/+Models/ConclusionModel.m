@@ -30,7 +30,7 @@ classdef ConclusionModel
                     f.PassedBlocks,f.TotalBlocks,f.MeanEVM,f.PayloadMbps);
                 r.Sensing = sprintf('Detected cells: %d; clusters: %d; map %d × %d', ...
                     f.NumDetections,f.NumClusters,size(f.RangeAoAMap,1),size(f.RangeAoAMap,2));
-                r.Tracking = sprintf('%d confirmed / %d total tracks; 2D state at height 10 m', ...
+                r.Tracking = sprintf('%d confirmed / %d total tracks; original 2D tracker', ...
                     nnz([f.Tracks.Confirmed]),numel(f.Tracks));
             else
                 c = vm.CommunicationResult;
@@ -51,9 +51,9 @@ classdef ConclusionModel
                 end
             end
             r.Configuration = sprintf(['Carrier %.3g GHz; %d Tx and %d Rx antennas; ' ...
-                'half-wavelength spacing; baseline %.2f m; all nodes in the 10 m plane.\n' ...
+                'half-wavelength spacing; baseline %.2f m; %d UAV targets; Tx %g m, UE %g m.\n' ...
                 '%s / %s / %s.\nTx power %.3g dBm; target offset %+.3g dB.'], ...
-                p.CarrierGHz,p.NumAntennas,p.NumAntennas,vm.State.Baseline, ...
+                p.CarrierGHz,p.NumAntennas,p.NumAntennas,vm.State.Baseline,p.NumTargets,p.TxZ,p.RxZ, ...
                 char(vm.ChannelSettings.SensingScenario),char(vm.ChannelSettings.SensingMode), ...
                 char(vm.ChannelSettings.CommunicationScenario),vm.WaveformSettings.TxPowerDBm, ...
                 vm.ChannelSettings.TargetPowerOffset);
@@ -88,9 +88,9 @@ classdef ConclusionModel
                 values(5) = sprintf('± %.3f kHz',d.ConservativeDoppler/1e3);
                 values(6) = "100 Hz for a 10 ms observation (illustrative)";
             end
-            values(7) = sprintf('%.3f W',db2pow(vm.WaveformSettings.TxPowerDBm-30));
+            values(7) = sprintf('%g dBm parameter; original helper amplitude sqrt(db2mag(P-30))',vm.WaveformSettings.TxPowerDBm);
             values(8) = "Sum over candidate AoD and symbol; no arithmetic average";
-            values(9) = "Position (m) and velocity (m/s) in the physical 10 m plane";
+            values(9) = sprintf('2D tracker with configured common UAV flight height %g m',p.TargetStarts(1,3));
             r.Formulas = table(names,formulas,values,'VariableNames',{'Quantity','Formula','CurrentValue'});
             r.Takeaways = {
                 'One NR waveform supports communication and sensing through known pilots and channel estimates.'
@@ -99,13 +99,13 @@ classdef ConclusionModel
                 'CRC pass, cluster formation, and track confirmation answer different questions; they do not establish sensing accuracy.'};
             r.Assumptions = {
                 'One active DM-RS port measures one effective channel per Rx. Projected Tx indices are scaled copies, so their AoD scan does not independently recover physical UAV departure angles.'
-                'Azimuth-only steering assumes zero elevation. This tutorial places Tx, Rx, and both UAVs at 10 m; it does not estimate altitude.'
+                'The channel uses physical 3D coordinates. The 2D tracker uses the configured common, constant UAV height as its coordinate origin; it does not estimate altitude. Azimuth steering still assumes zero elevation.'
                 'Mean removal suppresses the constant slow-time component. Moving clutter can remain, and low-Doppler targets can be weakened.'
                 'Range resolution is an approximate response-width scale, not the minimum detectable delay. Fine grids do not improve physical resolution.'
                 'CFAR Auto Pfa is nominal for the integrated amplitude map. Actual false-alarm and detection performance require calibration.'
-                'DBSCAN clusters are measurement groups. Noise labels are excluded from centers. Track IDs are independent of UAV identities, and confirmation does not prove a track is a real UAV.'
-                'The tracker uses cluster measurements and their history. Ground truth is displayed separately and is not used for estimation.'
-                'Step 9 processes 10 ms channel snapshots; gaps and channel continuity between jobs are not simulated.'
+                'DBSCAN clusters are measurement groups. Centers use the original returned alternative IDs. Track IDs are independent of UAV identities; confirmation does not prove a real UAV.'
+                'The tracker uses cluster measurements, their history, and the configured common flight height. Actual UAV positions and velocities are displayed separately and are not fed into estimation.'
+                'Step 9 retains the original channel and tracker across 10 updates at 0:0.4:3.6 s. It skips intervening waveform frames just as the example does.'
                 'Back baffling is an ideal forward-sector element model. The +15 dB default target offset is a teaching boost relative to each target model, not a guarantee of dominance over background.'};
             r.Experiments = {
                 'Change bandwidth and occupancy; compare delay-response width and data capacity.'

@@ -2,6 +2,113 @@
 
 ## Current delivery: conclusion and complete ten-step navigation
 
+### Correct the 2D tracker height reference
+
+Use the configured common, constant UAV height as the tracking plane.
+Translate Tx/Rx coordinates by [0;0;height] for the tracker and Cartesian
+measurement conversion, retaining physical 3D channel coordinates. Record
+the origin in frame/export metadata. Reject varying or unequal UAV flight
+heights before Step 9 simulation because this tracker has no elevation
+state. Explain the known-height assumption in the UI/docs. Validate ideal
+measurements over ten updates, plane-translation invariance, unsupported
+height handling, and a full ten-frame physical default run. Update Online ZIP.
+
+### Refresh receiver availability after waveform generation
+
+Listen for WaveformGenerated changes in the receiver view. Enable Transmit
+and decode frame immediately after generation and disable it when the
+waveform is invalidated. Reproduce the stale disabled state first, then
+verify actual generation, tab switching, waveform changes/regeneration,
+receiver reset, and a complete receiver run. Refresh the Online ZIP.
+
+### Comparable received/equalized constellation plots
+
+Use matching square axes and symmetric shared I/Q limits for before/after
+plots. Give both panels legends in the same location, label normalized
+received data and MMSE equalized symbols accurately, and show the ideal
+modulation reference. Preserve underlying receiver data and raw display
+normalization. Verify stored real slot results with normalization on/off,
+slot/Rx changes, other views, and a compact window; refresh the Online ZIP.
+
+### Generate and inspect a standalone Tx frame in Step 3
+
+Use nrDLCarrierConfig/nrWaveformGenerator with the chosen NR settings to
+generate a 10 ms, one-layer frame and fixed equal Tx weights. Keep the
+original HelperConfig for the adaptive communication/sensing backend.
+Populate waveform, grid, spectrum, power, and constellation views before
+reception; remove Step 4 prerequisites from Step 3. Clearly identify fixed
+preview weights and actual adaptive results when available. Verify all
+dropdown views and representative modulation/DM-RS configurations, RNG
+preservation, and backend configuration compatibility; refresh Online ZIP.
+
+### Current tutorial defaults and waveform action label
+
+Set receiving UE height to 10 m on launch/reset, keeping editable heights.
+Rename the waveform action to Generate NR signal; preserve its existing
+configuration/preparation callback and subsequent adaptive link generation.
+Verify launch/reset and button text, then refresh the Online ZIP.
+
+### Editable 3D coordinates and topmost UAV selector
+
+Move the UAV-count control to the first sidebar row. Allow x/y/z edits
+for stations and waypoints, preserving default heights. Store station z
+and full 3D target waypoints; use them in trajectories, channel geometry,
+range baseline, tracker sensor positions, and plot limits/labels. Keep
+the existing azimuth-only sensing/tracking approximation explicit. Verify
+height edits, vertical motion, count changes, reset, and backend geometry;
+update the Online ZIP.
+
+### Select one to ten UAV sensing targets
+
+Add a 1–10 UAV selector with default two. Store target start/end coordinates
+as count-sized matrices, keep the original first two trajectories, and
+provide editable deterministic waypoints for added targets. Generalize
+geometry, exported channel targets, channel labels, and sensing/timeline
+truth plots. Keep one receiving UE and fixed heights. Verify counts 1,
+2, and 10, coordinate edits/reset, channel generation, and frame processing;
+refresh the Online ZIP. Target count does not guarantee resolved detections.
+
+### Show scenario heights in coordinate tables
+
+Add a z (m) column to station and UAV waypoint tables. Populate station
+heights from scene state and UAV heights from ScenarioModel.Altitude.
+Keep z read-only to preserve the shipped scenario; continue passing only
+x/y edits to the model. Verify initial values, x/y edits, and reset, then
+refresh the MATLAB Online ZIP.
+
+### Restore shipped-example backend parity
+
+Default to TRP-UE with Tx at 10 m, UE at 2 m, and original channel/helper.
+Use the original single-frame helper algorithms (including SVD, HARQ,
+power conversion, synchronization, and slot flushing). An instrumented
+copy adds only diagnostic outputs/progress for the tutorial views.
+Extract supporting functions unchanged from the example. Keep a seeded,
+persistent original channel/tracker session across frame advances; replay
+missing prefixes only when a different worker must restore that session.
+Use original sensing reshape/matrix operations and original DBSCAN output
+semantics, with baseline 10 frames at 0:0.4:3.6 s and original tracker
+coordinates. The waveform tab prepares configuration; adaptive transmitted
+samples become available from reception. Preserve Online client fallback,
+scrolling, and focused charts. Validate baseline CSI/map/cluster/track
+parity with uninstrumented original code before claiming equivalence.
+
+### Timeline focused-view isolation
+
+Put each timeline chart in its own grid-managed panel. Hide the entire
+panel when another chart is focused, and render only selected charts.
+Axes plotting functions can restore axes visibility after it was disabled;
+panel visibility also hides titles, labels, legends, and colorbars.
+Verify Dashboard/focus transitions repeatedly with stored frame data.
+
+### Receiver-orientation consistency correction
+
+Controlled target-only LOS testing exposed different realized Rx
+orientations per target, despite the configured 270-degree receiver
+bearing. Use an app-owned channel copy to preserve explicitly supplied
+physical array orientations for TRP-to-TRP and reciprocal target links.
+Keep the original h38901ISACChannel helper unchanged. Validate clean LOS
+spatial peaks, practical CSI maps, and tracking before tuning thresholds.
+
 ### MATLAB Online execution compatibility
 
 Auto execution is the default in both launcher and view constructor.

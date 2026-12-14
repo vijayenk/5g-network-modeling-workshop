@@ -127,7 +127,7 @@ classdef WaveformModel < handle
                 helper.PDSCH.DMRS.NumCDMGroupsWithoutData = settings.DMRSGroups;
                 carrier = helper.Carrier;
                 pdsch = helper.PDSCH;
-                ofdm = nrOFDMInfo(carrier,'Windowing',0);
+                ofdm = nrOFDMInfo(carrier);
                 [dataIndices,dataInfo] = nrPDSCHIndices(carrier,pdsch);
                 dmrsIndices = nrPDSCHDMRSIndices(carrier,pdsch);
                 assert(~isempty(dmrsIndices),'isacTutorial:NoDMRS', ...
@@ -148,13 +148,13 @@ classdef WaveformModel < handle
                 preview.DMRSSymbols = dataInfo.DMRSSymbolSet;
                 preview.SymbolsPerFrame = ofdm.SymbolsPerSlot*ofdm.SlotsPerFrame;
                 preview.SampleRate = ofdm.SampleRate;
-                preview.RequestedPowerW = db2pow(settings.TxPowerDBm-30);
+                preview.RequestedPowerW = db2mag(settings.TxPowerDBm-30);
                 metrics = ["Frequency range";"Allocated RBs";"Active subcarriers"; ...
                     "Occupied bandwidth";"Actual occupancy";"FFT size"; ...
                     "Sample rate";"Symbols per slot";"Slots per frame"; ...
                     "Symbols per 10 ms frame";"CP samples";"Layers / DM-RS port"; ...
                     "DM-RS symbols (zero-based)";"Coding / rate";"Tx antennas"; ...
-                    "Requested total average power"];
+                    "Original helper power scaling"];
                 values = [frequencyRange;string(numRB);string(numRB*12); ...
                     sprintf('%.2f MHz',preview.Bandwidth/1e6); ...
                     sprintf('%.2f %%',100*preview.ActualOccupancy); ...
@@ -164,7 +164,7 @@ classdef WaveformModel < handle
                     sprintf('%d regular / %d long',min(ofdm.CyclicPrefixLengths),max(ofdm.CyclicPrefixLengths)); ...
                     sprintf('1 layer / port %d',settings.DMRSPort);string(mat2str(preview.DMRSSymbols)); ...
                     "LDPC / 490/1024";string(parameters.NumAntennas); ...
-                    sprintf('%g dBm = %.3f W',settings.TxPowerDBm,preview.RequestedPowerW)];
+                    sprintf('%g dBm parameter; amplitude sqrt(db2mag(P-30)) = %.4f',settings.TxPowerDBm,sqrt(preview.RequestedPowerW))];
                 preview.Metrics = table(metrics,values,'VariableNames',{'Setting','Value'});
             catch exception
                 preview.Error = string(exception.message);
@@ -178,75 +178,67 @@ classdef WaveformModel < handle
                 sendProgress (1,1) function_handle = @(~) []
             end
             settings = isacTutorial.Models.WaveformModel.withDefaults(settings);
-            sendProgress(struct('Phase',"Configuring the NR waveform",'Fraction',0.05));
+            result = isacTutorial.Models.ShippedBackend.prepare(settings,parameters);
             preview = isacTutorial.Models.WaveformModel.calculatePreview(settings,parameters);
-            assert(preview.IsValid,'isacTutorial:InvalidWaveform',char(preview.Error));
-            cfg = nrDLCarrierConfig(char(preview.FrequencyRange), ...
-                settings.ChannelBandwidth,settings.SCS);
-            cfg.SCSCarriers = {nrSCSCarrierConfig('SubcarrierSpacing',settings.SCS, ...
-                'NSizeGrid',preview.NumRB,'NStartGrid',0)};
-            cfg.BandwidthParts = {nrWavegenBWPConfig('SubcarrierSpacing',settings.SCS, ...
-                'NSizeBWP',preview.NumRB,'NStartBWP',0)};
-            cfg.SSBurst.Enable = false;
-            cfg.CORESET = {};
-            cfg.SearchSpaces = {};
-            cfg.PDCCH = {};
-            cfg.CSIRS = {};
-            cfg.NumSubframes = 10;
-            cfg.SampleRate = preview.SampleRate;
-            cfg.WindowingPercent = settings.WindowingPercent;
-            cfg.CarrierFrequency = 0;
-            pdsch = cfg.PDSCH{1};
-            pdsch.PRBSet = 0:preview.NumRB-1;
-            pdsch.SlotAllocation = 0;
-            pdsch.Period = 1;
-            pdsch.SymbolAllocation = [settings.SymbolStart settings.SymbolCount];
-            pdsch.MappingType = char(settings.MappingType);
-            pdsch.Modulation = char(settings.Modulation);
+            helper = result.HelperConfig;
+            sendProgress(struct('Phase',"Building the NR transmit configuration",'Fraction',0.1));
+            config = nrDLCarrierConfig;
+            config.FrequencyRange = char(preview.FrequencyRange);
+            config.ChannelBandwidth = settings.ChannelBandwidth;
+            config.NCellID = helper.Carrier.NCellID;
+            config.NumSubframes = 10;
+            config.SCSCarriers = {nrSCSCarrierConfig( ...
+                'SubcarrierSpacing',settings.SCS,'NSizeGrid',preview.NumRB, ...
+                'NStartGrid',helper.Carrier.NStartGrid)};
+            config.BandwidthParts = {nrWavegenBWPConfig( ...
+                'SubcarrierSpacing',settings.SCS,'NSizeBWP',preview.NumRB, ...
+                'NStartBWP',helper.Carrier.NStartGrid)};
+            config.SSBurst.Enable = false;
+            config.PDCCH = {}; config.CSIRS = {};
+            config.WindowingPercent = 100*preview.OFDM.Windowing/preview.OFDM.Nfft;
+            pdsch = nrWavegenPDSCHConfig;
+            pdsch.Modulation = helper.PDSCH.Modulation;
+            pdsch.MappingType = helper.PDSCH.MappingType;
+            pdsch.SymbolAllocation = helper.PDSCH.SymbolAllocation;
+            pdsch.PRBSet = helper.PDSCH.PRBSet;
+            pdsch.ReservedPRB = helper.PDSCH.ReservedPRB;
             pdsch.NumLayers = 1;
-            pdsch.Coding = true;
-            pdsch.TargetCodeRate = 490/1024;
-            pdsch.DataSource = 'PN9-ITU';
-            pdsch.RVSequence = 0;
-            pdsch.DMRS = preview.HelperConfig.PDSCH.DMRS;
-            pdsch.EnablePTRS = false;
-            pdsch.PrecodingMatrix = ones(parameters.NumAntennas,1)/sqrt(parameters.NumAntennas);
-            cfg.PDSCH = {pdsch};
-            sendProgress(struct('Phase',"Generating the NR waveform",'Fraction',0.2));
-            [samples,details] = nrWaveformGenerator(cfg);
-            sendProgress(struct('Phase',"Preparing waveform results",'Fraction',0.85));
-            rawPower = mean(sum(abs(samples).^2,2));
-            assert(rawPower>0,'isacTutorial:EmptyWaveform','The generated waveform has zero power.');
-            gain = sqrt(preview.RequestedPowerW/rawPower);
-            waveform = single(samples*gain);
-            layerGrid = single(details.ResourceGrids(1).ResourceGridBWP(:,:,1) ...
-                *sqrt(parameters.NumAntennas));
-            ofdm = details.ResourceGrids(1).Info;
-            lengths = repmat(ofdm.SymbolLengths,1,ceil(preview.SymbolsPerFrame/numel(ofdm.SymbolLengths)));
-            lengths = lengths(1:preview.SymbolsPerFrame);
-            [spectrum,frequency] = pwelch(double(waveform(:,1)), ...
-                hann(2048,'periodic'),1024,4096,ofdm.SampleRate,'centered');
-            result.Settings = settings;
-            result.Context = preview.Context;
-            result.Configuration = cfg;
-            result.HelperConfig = preview.HelperConfig;
-            result.Waveform = waveform;
-            result.LayerGrid = layerGrid;
-            result.OFDM = ofdm;
-            result.FrameSymbolLengths = lengths;
-            result.CodingResources = details.WaveformResources.PDSCH;
-            result.PrecodingMatrix = pdsch.PrecodingMatrix;
-            result.AmplitudeGain = gain;
-            result.AveragePowerW = mean(sum(abs(double(waveform)).^2,2));
-            result.AntennaPowerW = mean(abs(double(waveform)).^2,1);
-            result.FrameDuration = size(waveform,1)/ofdm.SampleRate;
+            pdsch.NID = helper.PDSCH.NID; pdsch.RNTI = helper.PDSCH.RNTI;
+            pdsch.DMRS = helper.PDSCH.DMRS;
+            pdsch.TargetCodeRate = helper.PDSCHExtension.TargetCodeRate;
+            pdsch.SlotAllocation = 0:preview.OFDM.SlotsPerFrame-1;
+            pdsch.Period = preview.OFDM.SlotsPerFrame;
+            config.PDSCH = {pdsch};
+            savedRng = rng; cleanup = onCleanup(@() rng(savedRng));
+            rng('default');
+            sendProgress(struct('Phase',"Generating the 10 ms NR signal",'Fraction',0.25));
+            [signal,details] = nrWaveformGenerator(config);
+            sendProgress(struct('Phase',"Preparing waveform and spectrum views",'Fraction',0.8));
+            % Match the helper's power parameter while using fixed Tx weights.
+            signal = signal*sqrt(db2mag(settings.TxPowerDBm-30)/mean(abs(signal).^2,'all'));
+            result.Waveform = signal*result.PrecodingMatrix.';
+            result.LayerGrid = details.ResourceGrids(1).ResourceGridBWP;
+            result.OFDM = details.ResourceGrids(1).Info;
+            lengths = repmat(result.OFDM.SymbolLengths,1,10);
+            result.FrameSymbolLengths = lengths(1:preview.SymbolsPerFrame);
+            result.SlotSampleStarts = 1+[0 cumsum( ...
+                sum(reshape(result.FrameSymbolLengths,14,[]),1))];
+            result.SlotSampleStarts = result.SlotSampleStarts(1:end-1);
+            result.AveragePowerW = mean(sum(abs(result.Waveform).^2,2));
+            result.AntennaPowerW = mean(abs(result.Waveform).^2,1);
+            [power,frequency] = pwelch(result.Waveform(:,1), ...
+                hann(2048,'periodic'),1024,4096,result.OFDM.SampleRate,'centered');
             result.Frequency = frequency;
-            result.SpectrumDB = 10*log10(max(spectrum,realmin)/max(spectrum));
-            result.AntennaGridSize = size(details.ResourceGrids(1).ResourceGridBWP);
-            sendProgress(struct('Phase',"Waveform ready",'Fraction',1));
+            result.SpectrumDB = 10*log10(max(power,realmin)/max(power));
+            result.CodingResources = details.WaveformResources.PDSCH(1);
+            result.Configuration = config;
+            result.IsConfigurationOnly = false;
+            result.IsStandaloneTransmit = true;
+            result.Note = 'Standalone NR transmit frame with fixed equal antenna weights.';
+            clear cleanup;
+            sendProgress(struct('Phase',"NR signal generated",'Fraction',1));
         end
     end
-
     methods (Static, Access = private)
         function validateSettings(s)
             validateattributes(s.ChannelBandwidth,{'numeric'}, ...

@@ -33,12 +33,11 @@ classdef ScenarioModel < handle
                     rmfield(obj.Parameters,'Time'));
             end
             if rebuild
-                altitude = obj.Altitude;
-                obj.Trajectories = {
-                    waypointTrajectory([p.Target1Start altitude; ...
-                        p.Target1End altitude],[0 p.Duration]), ...
-                    waypointTrajectory([p.Target2Start altitude; ...
-                        p.Target2End altitude],[0 p.Duration])};
+                obj.Trajectories = cell(1,p.NumTargets);
+                for k = 1:p.NumTargets
+                    obj.Trajectories{k} = waypointTrajectory( ...
+                        [p.TargetStarts(k,:);p.TargetEnds(k,:)],[0 p.Duration]);
+                end
                 times = linspace(0,p.Duration,81).';
                 obj.Paths = cellfun(@(tr) lookupPose(tr,times), ...
                     obj.Trajectories,'UniformOutput',false);
@@ -62,7 +61,7 @@ classdef ScenarioModel < handle
             s = obj.State;
             channel = h38901ISACChannel;
             channel.SensingScenario = "ISAC-UAV";
-            channel.SensingMode = "TRP-TRP Bistatic";
+            channel.SensingMode = "TRP-UE Bistatic";
             channel.CommunicationScenario = "UMi";
             frequency = p.CarrierGHz*1e9;
             wavelength = physconst('LightSpeed')/frequency;
@@ -76,8 +75,8 @@ classdef ScenarioModel < handle
             channel.SRX.ReceiveAntennaArray = phased.ULA( ...
                 p.NumAntennas,wavelength/2,'Element',element);
             channel.SRX.ReceiveArrayOrientation = [p.RxBearing;0;0];
-            channel.STs = repmat(channel.STs,1,2);
-            for k = 1:2
+            channel.STs = repmat(channel.STs,1,p.NumTargets);
+            for k = 1:p.NumTargets
                 channel.STs(k).Position = s.Positions(k,:);
                 channel.STs(k).Velocity = s.Velocities(k,:);
                 channel.STs(k).Orientation = [0 0 0];
@@ -87,8 +86,7 @@ classdef ScenarioModel < handle
             channel.TargetPowerOffset = 15;
             channel.Seed = 4;
             channel.InitialTime = p.Time;
-            xy = [p.TxXY;p.RxXY;p.Target1Start;p.Target1End; ...
-                p.Target2Start;p.Target2End];
+            xy = [p.TxXY;p.RxXY;p.TargetStarts(:,1:2);p.TargetEnds(:,1:2)];
             lo = min(xy,[],1)-1;
             hi = max(xy,[],1)+1;
             channel.ScenarioExtents = [lo hi-lo];
@@ -96,9 +94,15 @@ classdef ScenarioModel < handle
             scenario.Targets.Trajectories = obj.Trajectories;
             scenario.Parameters = p;
             scenario.State = s;
-            scenario.TrackerOrigin = [0;0;obj.Altitude];
-            scenario.TrackerTxPosition = s.TxPosition.'-scenario.TrackerOrigin;
-            scenario.TrackerRxPosition = s.RxPosition.'-scenario.TrackerOrigin;
+            heights = [p.TargetStarts(:,3);p.TargetEnds(:,3)];
+            scenario.TrackingPlaneSupported = all(abs(heights-heights(1))<=1e-6);
+            scenario.TrackerOrigin = []; scenario.TrackerTxPosition = []; scenario.TrackerRxPosition = [];
+            if scenario.TrackingPlaneSupported
+                geometry = isacTutorial.Models.TimelineModel.trackingGeometry(p);
+                scenario.TrackerOrigin = geometry.Origin;
+                scenario.TrackerTxPosition = geometry.TxPosition;
+                scenario.TrackerRxPosition = geometry.RxPosition;
+            end
             scenario.Note = "Geometry only: waveform generation and " + ...
                 "independent Tx sounding are later tutorial steps.";
         end
@@ -106,21 +110,32 @@ classdef ScenarioModel < handle
 
     methods (Static)
         function p = defaults()
-            p = struct('TxXY',[0 0],'RxXY',[50 60], ...
-                'Target1Start',[25 -5],'Target1End',[40 30], ...
-                'Target2Start',[70 30],'Target2End',[80 10], ...
+            p = struct('TxXY',[0 0],'RxXY',[50 60],'TxZ',10,'RxZ',10, ...
+                'NumTargets',2,'TargetStarts',[25 -5 10;70 30 10], ...
+                'TargetEnds',[40 30 10;80 10 10], ...
                 'Duration',4,'Time',0,'TxBearing',0,'RxBearing',270, ...
                 'CarrierGHz',30,'NumAntennas',8,'BackBaffled',true);
+        end
+
+        function [starts,ends] = defaultTargetWaypoints(count)
+            validateattributes(count,{'numeric'},{'scalar','integer','>=',1,'<=',10});
+            starts = [25 -5;70 30]; ends = [40 30;80 10];
+            for k = 3:count
+                starts(k,:) = [15+15*mod(k-3,4),10+15*floor((k-3)/4)];
+                ends(k,:) = starts(k,:)+[8 12];
+            end
+            starts = [starts(1:count,:) repmat(isacTutorial.Models.ScenarioModel.Altitude,count,1)];
+            ends = [ends(1:count,:) repmat(isacTutorial.Models.ScenarioModel.Altitude,count,1)];
         end
     end
 
     methods (Access = private)
         function s = evaluate(obj,p)
-            s.TxPosition = [p.TxXY obj.Altitude];
-            s.RxPosition = [p.RxXY obj.Altitude];
-            s.Positions = zeros(2,3);
-            s.Velocities = zeros(2,3);
-            for k = 1:2
+            s.TxPosition = [p.TxXY p.TxZ];
+            s.RxPosition = [p.RxXY p.RxZ];
+            s.Positions = zeros(p.NumTargets,3);
+            s.Velocities = zeros(p.NumTargets,3);
+            for k = 1:p.NumTargets
                 [s.Positions(k,:),~,s.Velocities(k,:)] = ...
                     lookupPose(obj.Trajectories{k},p.Time);
             end
@@ -146,12 +161,13 @@ classdef ScenarioModel < handle
             s.Parameters = p;
             s.ElementAzimuth = (-180:180).';
             s.ElementPower = obj.ElementPattern;
-            s.SceneTable = table(["UAV 1";"UAV 2"], ...
+            targetNames = "UAV "+string((1:p.NumTargets).');
+            s.SceneTable = table(targetNames, ...
                 s.Positions(:,1),s.Positions(:,2),s.Positions(:,3), ...
                 vecnorm(s.Velocities,2,2),excessRange,s.AoA,s.Elevation, ...
                 'VariableNames',{'Target','X_m','Y_m','Z_m', ...
                 'Speed_mps','ExcessRange_m','AoA_deg','Elevation_deg'});
-            s.PathTable = table(["UAV 1";"UAV 2"], ...
+            s.PathTable = table(targetNames, ...
                 txDistances,rxDistances,totalPath,totalPath/c*1e9, ...
                 s.PathRate,s.Doppler, ...
                 'VariableNames',{'Target','TxLeg_m','RxLeg_m', ...
@@ -161,12 +177,19 @@ classdef ScenarioModel < handle
 
     methods (Static, Access = private)
         function validateParameters(p)
-            names = {'TxXY','RxXY','Target1Start','Target1End', ...
-                'Target2Start','Target2End'};
+            names = {'TxXY','RxXY'};
             for k = 1:numel(names)
                 validateattributes(p.(names{k}),{'numeric'}, ...
                     {'real','finite','size',[1 2]},mfilename,names{k});
             end
+            validateattributes(p.NumTargets,{'numeric'}, ...
+                {'scalar','integer','>=',1,'<=',10});
+            validateattributes(p.TxZ,{'numeric'},{'scalar','real','finite'});
+            validateattributes(p.RxZ,{'numeric'},{'scalar','real','finite'});
+            validateattributes(p.TargetStarts,{'numeric'}, ...
+                {'real','finite','size',[p.NumTargets 3]});
+            validateattributes(p.TargetEnds,{'numeric'}, ...
+                {'real','finite','size',[p.NumTargets 3]});
             validateattributes(p.Duration,{'numeric'}, ...
                 {'scalar','real','finite','>=',1,'<=',10});
             validateattributes(p.Time,{'numeric'}, ...

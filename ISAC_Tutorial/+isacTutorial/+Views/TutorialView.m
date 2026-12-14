@@ -36,6 +36,7 @@ classdef TutorialView < handle
         DetectionClusterTable
         TimelineControls struct = struct()
         TimelineAxes
+        TimelineChartPanels
         TimelineFrameTable
         TimelineTrackTable
         ConclusionControls struct = struct()
@@ -307,6 +308,8 @@ classdef TutorialView < handle
                 obj.Listeners(37+k) = addlistener(vm,summaryProperties{k},'PostSet', ...
                     @(~,~) obj.renderConclusion());
             end
+            obj.Listeners(end+1) = addlistener(vm,'WaveformGenerated','PostSet', ...
+                @(~,~) obj.renderCommunication());
             obj.render();
             obj.renderDMRS();
             obj.renderCSI();
@@ -362,6 +365,7 @@ classdef TutorialView < handle
 
         function openTimeline(obj)
             obj.TabGroup.SelectedTab = obj.TimelineTab;
+            obj.syncCompactNavigation();
         end
 
         function openConclusion(obj)
@@ -610,7 +614,7 @@ classdef TutorialView < handle
                 'Sensing processing','CFAR and DBSCAN', ...
                 'Communication and sensing updates','Summary and conclusion'};
             descriptions = {
-                'Place two base stations and UAVs; inspect bistatic geometry.'
+                'Place the transmitting base station, receiving UE, and UAVs.'
                 'Explore sensing modes, UMi propagation, LOS, multipath, and power.'
                 'Generate the NR waveform and inspect data and pilot resources.'
                 'Receive one frame, recover data, and compare constellations.'
@@ -625,7 +629,7 @@ classdef TutorialView < handle
             uilabel(layout,'Text', ...
                 ['Start with a working 5G communication link, then reuse its channel ' ...
                  'estimates for sensing. Explore and review one tab at a time. ' ...
-                 'Steps 1-4 are ready; the later sensing lessons are planned.'], ...
+                 'All ten lessons use the shipped-example defaults and backend.'], ...
                 'WordWrap','on','FontSize',14);
             lessonList = uigridlayout(layout,[11 4]);
             lessonList.RowHeight = [{28},repmat({58},1,10)];
@@ -705,28 +709,35 @@ classdef TutorialView < handle
             panel = uipanel(main,'Title','Experiment controls');
             side = uigridlayout(panel,[14 2]);
             side.ColumnWidth = {'1x','1x'};
-            side.RowHeight = {34,94,24,126,28,28,44,28,28,28,28,28,32,'1x'};
+            side.RowHeight = {28,34,94,126,28,28,44,28,28,28,28,28,32,'1x'};
             side.Scrollable = 'on';
             label = uilabel(side,'Text', ...
-                'Tx, Rx, and both UAVs stay at 10 m altitude.', ...
+                'Edit x, y, and z coordinates (meters).', ...
                 'WordWrap','on','FontWeight','bold');
-            label.Layout.Row = 1;
+            label.Layout.Row = 2;
             label.Layout.Column = [1 2];
-            obj.Controls.Stations = uitable(side,'Data',[0 0;50 60], ...
-                'ColumnName',{'x (m)','y (m)'}, ...
-                'RowName',{'Tx base station','Rx base station'}, ...
-                'ColumnEditable',[true true], ...
+            obj.Controls.Stations = uitable(side,'Data',[0 0 10;50 60 10], ...
+                'ColumnName',{'x (m)','y (m)','z (m)'}, ...
+                'ColumnWidth',{60,60,60}, ...
+                'RowName',{'Tx base station','Rx UE'}, ...
+                'ColumnEditable',[true true true], ...
                 'CellEditCallback',@(~,~) obj.parametersChanged());
-            obj.Controls.Stations.Layout.Row = 2;
+            obj.Controls.Stations.Layout.Row = 3;
             obj.Controls.Stations.Layout.Column = [1 2];
-            label = uilabel(side,'Text','UAV waypoints: edit horizontal coordinates');
-            label.Layout.Row = 3;
-            label.Layout.Column = [1 2];
+            label = uilabel(side,'Text','Number of UAV targets');
+            label.Layout.Row = 1;
+            label.Layout.Column = 1;
+            obj.Controls.NumTargets = uidropdown(side, ...
+                'Items',cellstr(string(1:10)),'Value','2', ...
+                'ValueChangedFcn',@(~,~) obj.targetCountChanged());
+            obj.Controls.NumTargets.Layout.Row = 1;
+            obj.Controls.NumTargets.Layout.Column = 2;
             obj.Controls.Waypoints = uitable(side, ...
-                'Data',[25 -5;40 30;70 30;80 10], ...
-                'ColumnName',{'x (m)','y (m)'}, ...
+                'Data',[25 -5 10;40 30 10;70 30 10;80 10 10], ...
+                'ColumnName',{'x (m)','y (m)','z (m)'}, ...
+                'ColumnWidth',{60,60,60}, ...
                 'RowName',{'UAV 1 start','UAV 1 end','UAV 2 start','UAV 2 end'}, ...
-                'ColumnEditable',[true true], ...
+                'ColumnEditable',[true true true], ...
                 'CellEditCallback',@(~,~) obj.parametersChanged());
             obj.Controls.Waypoints.Layout.Row = 4;
             obj.Controls.Waypoints.Layout.Column = [1 2];
@@ -832,7 +843,7 @@ classdef TutorialView < handle
             label.Layout.Column = [1 2];
             options = isacTutorial.Models.ChannelModel.choices();
             obj.ChannelControls.SensingMode = obj.channelDropdown(side,2, ...
-                'Sensing mode',options.SensingMode,'TRP-TRP Bistatic', ...
+                'Sensing mode',options.SensingMode,'TRP-UE Bistatic', ...
                 'TRP: base station. UE: user equipment. Monostatic requires colocated Tx/Rx.');
             obj.ChannelControls.SensingScenario = obj.channelDropdown(side,3, ...
                 'Sensing scenario',options.SensingScenario,'ISAC-UAV', ...
@@ -994,11 +1005,12 @@ classdef TutorialView < handle
             legend(ax,'off');
             cla(ax,'reset');
             if strcmp(obj.ChannelControls.View.Value,'Applied power offsets')
+                count = obj.ViewModel.State.Parameters.NumTargets;
                 offsets = [settings.BackgroundPowerOffset, ...
-                    settings.TargetPowerOffset,settings.TargetPowerOffset];
-                bar(ax,1:3,offsets);
-                ax.XTick = 1:3;
-                ax.XTickLabel = {'Background','UAV 1','UAV 2'};
+                    repmat(settings.TargetPowerOffset,1,count)];
+                bar(ax,1:count+1,offsets);
+                ax.XTick = 1:count+1;
+                ax.XTickLabel = ["Background","UAV "+string(1:count)];
                 ylabel(ax,'Applied offset (dB), relative to each unadjusted channel');
                 title(ax,'Power adjustments: these are not received signal powers');
                 ylim(ax,[min(-5,min(offsets)-5) max(5,max(offsets)+5)]);
@@ -1012,15 +1024,16 @@ classdef TutorialView < handle
                 title(ax,'No model realization generated for the current settings');
             else
                 hold(ax,'on');
-                names = {'Background: Tx to Rx','UAV 1 channel','UAV 2 channel'};
+                names = ["Background: Tx to Rx"; ...
+                    "UAV "+string((1:numel(preview.PathDelays)-1).')+" channel"];
                 for k = 1:numel(preview.PathDelays)
                     delays = preview.PathDelays{k}*1e9;
                     scatter(ax,delays,k*ones(size(delays)),42,'filled', ...
-                        'DisplayName',names{k});
+                        'DisplayName',names(k));
                 end
-                ax.YTick = 1:3;
-                ax.YTickLabel = {'Background','UAV 1','UAV 2'};
-                ylim(ax,[0.5 3.5]);
+                ax.YTick = 1:numel(preview.PathDelays);
+                ax.YTickLabel = preview.Summary.Channel;
+                ylim(ax,[0.5 numel(preview.PathDelays)+0.5]);
                 xlabel(ax,'Model total propagation delay (ns)');
                 ylabel(ax,'Channel contribution');
                 title(ax,sprintf('%s, seed %d: %d delay entries; %d unique filter delays', ...
@@ -1089,7 +1102,7 @@ classdef TutorialView < handle
             obj.WaveformControls.Modulation.Layout.Row = 5;
             obj.WaveformControls.Modulation.Layout.Column = 2;
             obj.WaveformControls.Power = obj.waveformNumeric(side,6, ...
-                'Total average Tx power (dBm)',[0 60],46,true);
+                'Tx power parameter (dBm)',[0 60],46,true);
             obj.WaveformControls.Windowing = obj.waveformNumeric(side,7, ...
                 'Windowing (% of FFT length)',[0 2],0,true);
             obj.WaveformControls.Slot = obj.waveformNumeric(side,8, ...
@@ -1099,7 +1112,7 @@ classdef TutorialView < handle
                 'View Tx antenna (one-based)',[1 8],1,false);
             obj.WaveformControls.Antenna.RoundFractionalValues = 'on';
             obj.WaveformControls.Generate = uibutton(side, ...
-                'Text','Generate transmitted frame', ...
+                'Text','Generate NR signal', ...
                 'ButtonPushedFcn',@(~,~) obj.generateWaveformPreview());
             obj.WaveformControls.Generate.Layout.Row = 10;
             obj.WaveformControls.Generate.Layout.Column = [1 2];
@@ -1205,7 +1218,8 @@ classdef TutorialView < handle
             s = obj.ViewModel.WaveformSettings;
             p = obj.ViewModel.WaveformPreview;
             result = obj.ViewModel.WaveformGenerated;
-            hasResult = ~isempty(fieldnames(result));
+            hasResult = ~isempty(fieldnames(result)) && ...
+                (~isfield(result,'IsConfigurationOnly') || ~result.IsConfigurationOnly);
             busy = obj.ViewModel.WaveformBusy;
             obj.WaveformControls.Bandwidth.Value = num2str(s.ChannelBandwidth);
             obj.WaveformControls.Occupancy.Value = s.Occupancy;
@@ -1223,7 +1237,9 @@ classdef TutorialView < handle
             end
             obj.WaveformControls.Generate.Enable = obj.onOff(p.IsValid && ~busy);
             obj.WaveformControls.Cancel.Enable = obj.onOff(busy);
-            obj.WaveformControls.Export.Enable = obj.onOff(hasResult && ~busy);
+            obj.WaveformControls.Export.Enable = obj.onOff(~isempty(fieldnames(result)) && ~busy);
+            obj.WaveformControls.Windowing.Enable = 'off';
+            obj.WaveformControls.Windowing.Tooltip = 'The shipped helper uses automatic OFDM windowing.';
             obj.WaveformStatusLabel.Text = char(obj.ViewModel.WaveformStatus);
             ax = obj.WaveformAxes;
             legend(ax,'off');
@@ -1255,16 +1271,20 @@ classdef TutorialView < handle
             obj.WaveformExplanation.Value = {
                 sprintf('RBs = floor(%g MHz x %.3f / (12 x %g kHz)) = %d; actual occupancy %.2f%%.',s.ChannelBandwidth,s.Occupancy,s.SCS,p.NumRB,100*p.ActualOccupancy)
                 sprintf('One PDSCH layer, %s, LDPC rate 490/1024; type-%d, length-%d DM-RS at %s, port %d (Tab 5 controls).',char(s.Modulation),s.DMRSType,s.DMRSLength,mat2str(p.DMRSSymbols),s.DMRSPort)
-                sprintf('Tx array has %d equal normalized weights. Requested total power: %g dBm = %.3f W.',antennaCount,s.TxPowerDBm,p.RequestedPowerW)
-                'This is a complex baseband transmit waveform. Propagation and data recovery come in Tab 4.'};
+                sprintf('Tx setting %g dBm; signal power uses the original helper power convention.',s.TxPowerDBm)
+                'Generate NR signal, then choose grid magnitude, waveform, spectrum, or constellation. The standalone transmit frame uses fixed equal antenna weights.'};
+            if hasResult && isfield(result,'IsStandaloneTransmit') && ~result.IsStandaloneTransmit
+                obj.WaveformExplanation.Value{end} = ...
+                    'Showing the transmitted samples from the adaptive link simulation. Antenna weights can vary by slot.';
+            end
             metrics = p.Metrics;
             if hasResult
                 extra = table(["Generated samples x antennas";"Generated layer grid"; ...
-                    "Measured total average power";"Equal per-antenna power";"Applied windowing"], ...
+                    "Measured total average power";"Measured per-antenna power";"Applied windowing"], ...
                     [string(mat2str(size(result.Waveform))); ...
                     string(mat2str(size(result.LayerGrid))); ...
                     sprintf('%.4f W',result.AveragePowerW); ...
-                    sprintf('%.4f W',result.AveragePowerW/antennaCount); ...
+                    sprintf('%s W',mat2str(result.AntennaPowerW,4)); ...
                     sprintf('%d samples',result.OFDM.Windowing)], ...
                     'VariableNames',{'Setting','Value'});
                 metrics = [metrics;extra];
@@ -1295,7 +1315,7 @@ classdef TutorialView < handle
                     p.OFDM.Nfft,min(p.OFDM.CyclicPrefixLengths),max(p.OFDM.CyclicPrefixLengths)));
                 grid(ax,'on');
             elseif ~hasResult
-                text(ax,0.5,0.5,'Generate a transmitted frame to open this view', ...
+                text(ax,0.5,0.5,'Click Generate NR signal to inspect the transmitted waveform', ...
                     'HorizontalAlignment','center');
                 axis(ax,[0 1 0 1]);
                 ax.XTick = [];
@@ -1312,6 +1332,7 @@ classdef TutorialView < handle
             elseif strcmp(mode,'Transmit waveform')
                 symbolIndex = slot*14+1;
                 firstSample = sum(result.FrameSymbolLengths(1:symbolIndex-1))+1;
+                if isfield(result,'SlotSampleStarts'), firstSample=result.SlotSampleStarts(slot+1); end
                 indices = firstSample+(0:result.FrameSymbolLengths(symbolIndex)-1);
                 indices = indices(indices<=size(result.Waveform,1));
                 stride = max(1,ceil(numel(indices)/4000));
@@ -1331,14 +1352,18 @@ classdef TutorialView < handle
                 legend(ax,'show');
                 grid(ax,'on');
             elseif strcmp(mode,'Spectrum')
-                plot(ax,result.Frequency/1e6,result.SpectrumDB,'LineWidth',1.2);
+                [power,frequency] = pwelch(result.Waveform(:,antenna), ...
+                    hann(2048,'periodic'),1024,4096,result.OFDM.SampleRate,'centered');
+                plot(ax,frequency/1e6,10*log10(max(power,realmin)/max(power)),'LineWidth',1.2);
                 xlabel(ax,'Baseband frequency (MHz)');
                 ylabel(ax,'Welch PSD relative to its peak (dB)');
-                title(ax,'Transmit spectrum: equal antenna weights give the same shape');
+                title(ax,sprintf('Transmit spectrum: antenna %d',antenna));
                 ylim(ax,[-80 5]);
                 grid(ax,'on');
             else
-                symbols = result.CodingResources.Resources(slot+1).ChannelSymbols;
+                frameSymbols = slot*14+(1:14);
+                txGrid = result.LayerGrid(:,frameSymbols);
+                symbols = txGrid(p.Mask==1);
                 symbols = symbols(1:min(numel(symbols),4096));
                 scatter(ax,real(symbols),imag(symbols),12,'.');
                 xlabel(ax,'In-phase');
@@ -1529,9 +1554,9 @@ classdef TutorialView < handle
             obj.TimelineControls.OpenWaveform = uibutton(side,'Text','Open waveform settings', ...
                 'ButtonPushedFcn',@(~,~) obj.openWaveform());
             obj.TimelineControls.OpenWaveform.Layout.Row = 12; obj.TimelineControls.OpenWaveform.Layout.Column = [1 2];
-            label = uilabel(side,'Text','The tracker uses cluster range/AoA only. Track state is [x; vx; y; vy] in the plane at physical height 10 m. Track IDs do not identify UAV 1 or UAV 2.', ...
+            label = uilabel(side,'Text','The 2D tracker uses the configured common UAV flight height as its coordinate origin. All UAV start/end heights must match. It estimates [x; vx; y; vy], not altitude. Track IDs do not identify UAV IDs.', ...
                 'WordWrap','on'); label.Layout.Row = 13; label.Layout.Column = [1 2];
-            label = uilabel(side,'Text','Each 10 ms waveform is a snapshot at its scenario time. Gaps are not simulated. Measurement history is replayed to preserve tracker updates across jobs. Pause finishes the current frame; Cancel discards it.', ...
+            label = uilabel(side,'Text','Original channel and tracker state are retained across frame advances. Defaults are 10 frames at 0:0.4:3.6 s. Cancellation is checked between processing blocks.', ...
                 'WordWrap','on'); label.Layout.Row = 14; label.Layout.Column = [1 2];
             content = uigridlayout(main,[6 1]); content.Layout.Column = 2;
             content.RowHeight = {42,36,42,'1x',82,0};
@@ -1558,10 +1583,16 @@ classdef TutorialView < handle
                 'ValueChangedFcn',@(~,~) obj.renderTimeline());
             obj.TimelineStatusLabel = uilabel(content,'Text','','WordWrap','on'); obj.TimelineStatusLabel.Layout.Row = 3;
             plots = uigridlayout(content,[2 2]); plots.Layout.Row = 4; plots.Padding = [0 0 0 0]; plots.ColumnSpacing = 30;
-            obj.TimelineAxes = [uiaxes(plots) uiaxes(plots) uiaxes(plots) uiaxes(plots)];
             for n = 1:4
-                obj.TimelineAxes(n).Layout.Row = ceil(n/2); obj.TimelineAxes(n).Layout.Column = mod(n-1,2)+1;
-                obj.TimelineAxes(n).FontSize = 10;
+                panel = uipanel(plots,'BorderType','none');
+                panel.Layout.Row = ceil(n/2); panel.Layout.Column = mod(n-1,2)+1;
+                chart = uigridlayout(panel,[1 1]); chart.Padding = [0 0 0 0];
+                ax = uiaxes(chart); ax.FontSize = 10;
+                if n==1
+                    obj.TimelineChartPanels = panel; obj.TimelineAxes = ax;
+                else
+                    obj.TimelineChartPanels(n) = panel; obj.TimelineAxes(n) = ax;
+                end
             end
             obj.TimelineDetailsLabel = uitextarea(content,'Editable','off'); obj.TimelineDetailsLabel.Layout.Row = 5;
             tables = uigridlayout(content,[1 2]); tables.Layout.Row = 6; tables.Padding = [0 0 0 0];
@@ -1611,6 +1642,7 @@ classdef TutorialView < handle
             c.Export.Enable = obj.onOff(~isempty(obj.ViewModel.TimelineFrames));
             names = {'Start','End','Count','Confirmation','Gate','Acceleration','MaxClusters'};
             for n = 1:numel(names), c.(names{n}).Enable = obj.onOff(~busy); end
+            c.Acceleration.Enable='off'; c.MaxClusters.Enable='off';
         end
 
         function onTimelineFramesChanged(obj)
@@ -1634,12 +1666,12 @@ classdef TutorialView < handle
             for ax = obj.TimelineAxes, legend(ax,'off'); colorbar(ax,'off'); cla(ax,'reset'); end
             focus = find(strcmp(c.View.Value,c.View.Items))-1;
             for n = 1:4
-                ax = obj.TimelineAxes(n);
-                ax.Visible = obj.onOff(focus==0 || focus==n);
+                panel = obj.TimelineChartPanels(n);
+                panel.Visible = obj.onOff(focus==0 || focus==n);
                 if focus==n
-                    ax.Layout.Row = [1 2]; ax.Layout.Column = [1 2];
+                    panel.Layout.Row = [1 2]; panel.Layout.Column = [1 2];
                 else
-                    ax.Layout.Row = ceil(n/2); ax.Layout.Column = mod(n-1,2)+1;
+                    panel.Layout.Row = ceil(n/2); panel.Layout.Column = mod(n-1,2)+1;
                 end
             end
             frames = obj.ViewModel.TimelineFrames;
@@ -1663,24 +1695,32 @@ classdef TutorialView < handle
             c.Slot.Value = min(c.Slot.Value,numel(frame.Slots)-1); c.Slot.Limits = [0 numel(frame.Slots)-1];
             slot = frame.Slots(round(c.Slot.Value)+1);
             c.Rx.Value = min(c.Rx.Value,size(slot.Raw,2)); c.Rx.Limits = [1 size(slot.Raw,2)];
-            a = obj.TimelineAxes(1); raw = double(slot.Raw(:,round(c.Rx.Value)));
-            raw = raw/sqrt(max(mean(abs(raw).^2),eps));
-            scatter(a,real(raw),imag(raw),8,'.'); hold(a,'on');
-            scatter(a,real(slot.Equalized),imag(slot.Equalized),10,'.');
-            reference = unique(slot.Reference); plot(a,real(reference),imag(reference),'ko','MarkerSize',5); hold(a,'off');
-            title(a,sprintf('Constellation: frame %d, slot %d',selected,round(c.Slot.Value)));
-            xlabel(a,'In-phase'); ylabel(a,'Quadrature'); axis(a,'equal');
-            legend(a,{'Raw (normalized)','Equalized','Tx reference'},'Location','northeast','FontSize',9);
-            b = obj.TimelineAxes(2);
-            obj.sensingHeatmap(b,frame.AoAGrid,frame.RangeGrid,frame.RangeAoAMap,true,max(frame.RangeAoAMap,[],'all'));
-            hold(b,'on'); scatter(b,frame.ClusterCenters(:,2),frame.ClusterCenters(:,1),35,'ko');
-            scatter(b,frame.TruthRangeAoA(:,2),frame.TruthRangeAoA(:,1),40,'k','^'); hold(b,'off');
-            for n = 1:2
-                text(b,frame.TruthRangeAoA(n,2),frame.TruthRangeAoA(n,1),sprintf(' U%d',n));
+            if focus==0 || focus==1
+                a = obj.TimelineAxes(1); raw = double(slot.Raw(:,round(c.Rx.Value)));
+                raw = raw/sqrt(max(mean(abs(raw).^2),eps));
+                scatter(a,real(raw),imag(raw),8,'.'); hold(a,'on');
+                scatter(a,real(slot.Equalized),imag(slot.Equalized),10,'.');
+                reference = unique(slot.Reference); plot(a,real(reference),imag(reference),'ko','MarkerSize',5); hold(a,'off');
+                title(a,sprintf('Constellation: frame %d, slot %d',selected,round(c.Slot.Value)));
+                xlabel(a,'In-phase'); ylabel(a,'Quadrature'); axis(a,'equal');
+                legend(a,{'Raw (normalized)','Equalized','Tx reference'},'Location','northeast','FontSize',9);
             end
-            xlabel(b,'Local AoA (degrees)'); ylabel(b,'Excess range (m)'); title(b,'Map: circles measured, triangles truth');
-            obj.plotTimelineScene(obj.TimelineAxes(3),frames(1:selected),obj.ViewModel.State);
-            obj.plotTimelineSpeed(obj.TimelineAxes(4),frames(1:selected));
+            if focus==0 || focus==2
+                b = obj.TimelineAxes(2);
+                obj.sensingHeatmap(b,frame.AoAGrid,frame.RangeGrid,frame.RangeAoAMap,true,max(frame.RangeAoAMap,[],'all'));
+                hold(b,'on'); scatter(b,frame.ClusterCenters(:,2),frame.ClusterCenters(:,1),35,'ko');
+                scatter(b,frame.TruthRangeAoA(:,2),frame.TruthRangeAoA(:,1),40,'k','^'); hold(b,'off');
+                for n = 1:size(frame.TruthRangeAoA,1)
+                    text(b,frame.TruthRangeAoA(n,2),frame.TruthRangeAoA(n,1),sprintf(' U%d',n));
+                end
+                xlabel(b,'Local AoA (degrees)'); ylabel(b,'Excess range (m)'); title(b,'Map: circles measured, triangles truth');
+            end
+            if focus==0 || focus==3
+                obj.plotTimelineScene(obj.TimelineAxes(3),frames(1:selected),obj.ViewModel.State);
+            end
+            if focus==0 || focus==4
+                obj.plotTimelineSpeed(obj.TimelineAxes(4),frames(1:selected));
+            end
             ids = [frame.Tracks.ID].'; confirmed = [frame.Tracks.Confirmed].'; states = zeros(numel(ids),4);
             for n = 1:numel(ids), states(n,:) = frame.Tracks(n).State.'; end
             obj.TimelineTrackTable.Data = table(ids,confirmed,states(:,1),states(:,3),states(:,2),states(:,4), ...
@@ -1696,30 +1736,22 @@ classdef TutorialView < handle
                     frame.NumDetections,frame.NumClusters,frame.NumTrackingMeasurements)
                 'Track IDs are independent of UAV IDs. Tentative tracks use dashed trails; confirmed tracks use solid trails. Speed estimates come from position history, not Doppler conversion.'
                 'Triangles/U1/U2 show truth; crosses show measurements; T labels show tracks. Constellation: blue raw, orange equalized, black Tx reference circles. Speed: solid truth, dashed tracks.'
-                'Truth is never used by the tracker. The 2D tracking coordinates represent physical height 10 m. Choose an individual View to enlarge its chart and show legends.'};
+                'The 2D tracker uses the configured common UAV flight height. Tx/UE coordinates are translated into that flight plane; physical channel coordinates retain their actual heights. Choose a View to enlarge its chart.'};
             for ax = obj.TimelineAxes, grid(ax,'on'); end
             if focus==0
                 for n = [1 3 4], legend(obj.TimelineAxes(n),'off'); end
-            end
-            if focus~=0
-                for n = 1:4
-                    if n~=focus
-                        legend(obj.TimelineAxes(n),'off'); colorbar(obj.TimelineAxes(n),'off');
-                        cla(obj.TimelineAxes(n));
-                    end
-                end
             end
         end
 
         function plotTimelineScene(~,ax,frames,state)
             frame = frames(end); hold(ax,'on');
-            for n = 1:2
+            for n = 1:numel(state.Paths)
                 path = state.Paths{n}; plot(ax,path(:,1),path(:,2),'--','HandleVisibility','off');
             end
             plot(ax,state.TxPosition(1),state.TxPosition(2),'ks','MarkerSize',7,'HandleVisibility','off');
             plot(ax,state.RxPosition(1),state.RxPosition(2),'kd','MarkerSize',7,'HandleVisibility','off');
             scatter(ax,frame.TruthPositions(:,1),frame.TruthPositions(:,2),45,'k','^','DisplayName','Truth');
-            for n = 1:2, text(ax,frame.TruthPositions(n,1),frame.TruthPositions(n,2),sprintf(' U%d',n)); end
+            for n = 1:size(frame.TruthPositions,1), text(ax,frame.TruthPositions(n,1),frame.TruthPositions(n,2),sprintf(' U%d',n)); end
             scatter(ax,frame.MeasurementPositions(:,1),frame.MeasurementPositions(:,2),30,'k','x','DisplayName','Cluster measurements');
             colors = ax.ColorOrder;
             for n = 1:numel(frame.Tracks)
@@ -1739,10 +1771,11 @@ classdef TutorialView < handle
         end
 
         function plotTimelineSpeed(~,ax,frames)
-            times = [frames.Time]; truth = zeros(numel(frames),2);
+            times = [frames.Time]; truth = zeros(numel(frames),size(frames(end).TruthVelocities,1));
             for n = 1:numel(frames), truth(n,:) = vecnorm(frames(n).TruthVelocities(:,1:2),2,2).'; end
             lines = plot(ax,times,truth,'LineWidth',1.2,'Marker','.');
-            lines(1).DisplayName = 'True UAV 1'; lines(2).DisplayName = 'True UAV 2'; hold(ax,'on');
+            for n = 1:numel(lines), lines(n).DisplayName = sprintf('True UAV %d',n); end
+            hold(ax,'on');
             numericIDs = []; for n = 1:numel(frames), numericIDs = [numericIDs [frames(n).Tracks.ID]]; end %#ok<AGROW>
             for id = unique(numericIDs)
                 speed = nan(size(times));
@@ -1781,7 +1814,7 @@ classdef TutorialView < handle
         function exportTimeline(obj)
             assert(~isempty(obj.ViewModel.TimelineFrames),'isacTutorial:NoTimeline','Complete a frame first.');
             session = struct('Settings',obj.ViewModel.TimelineSettings,'Frames',obj.ViewModel.TimelineFrames, ...
-                'Note','Timestamped 10 ms snapshots with measurement-history tracking in the physical 10 m plane.');
+                'Note','Original single-frame helper with shared original channel/tracker state and original frame-start timestamps.');
             session.Parameters = obj.ViewModel.State.Parameters;
             session.ChannelSettings = obj.ViewModel.ChannelSettings;
             session.WaveformSettings = obj.ViewModel.WaveformSettings;
@@ -1828,7 +1861,7 @@ classdef TutorialView < handle
             obj.DetectionControls.Sensing = uibutton(actions,'Text','Open Step 7','ButtonPushedFcn',@(~,~) obj.openSensing());
             obj.DetectionControls.Export = uibutton(actions,'Text','Export results','ButtonPushedFcn',@(~,~) obj.exportDetection());
             label = uilabel(side,'Text', ...
-                'Auto uses nominal Pfa = 0.001, matching the example. Try Custom factor 1.5 for comparison. The integrated map differs from single-pulse square-law noise. Noise points are excluded from cluster centers.', ...
+                'Auto uses nominal Pfa = 0.001, matching the example. Try Custom factor 1.5 for comparison. The integrated map differs from single-pulse square-law noise. The original alternative cluster IDs are used for centers; primary labels identify noise for inspection.', ...
                 'WordWrap','on'); label.Layout.Row = 18; label.Layout.Column = [1 2];
             content = uigridlayout(main,[7 1]); content.Layout.Column = 2;
             content.RowHeight = {48,36,36,44,'1x',130,0};
@@ -1938,7 +1971,7 @@ classdef TutorialView < handle
                 obj.DetectionExplanation.Value = {
                     'The detector tests only cells whose complete guard/training window fits inside the map. Optional negative-range exclusion changes CUT selection, not the underlying map.'
                     'Custom threshold factor multiplies the local background estimate. Auto uses nominal Pfa assumptions that are not calibrated for this integrated amplitude map.'
-                    'DBSCAN receives range in metres and AoA in degrees, not detection strength or array indices. Positive cluster labels define groups; -1 noise points do not form cluster centers.'};
+                    'DBSCAN receives range in metres and AoA in degrees, not detection strength or array indices. The shipped example uses alternative cluster IDs; its returned groups are averaged exactly as in the original code.'};
                 obj.DetectionPointTable.Data = []; obj.DetectionClusterTable.Data = [];
                 for ax = obj.DetectionAxes
                     text(ax,0.5,0.5,'Run CFAR and DBSCAN to view results','HorizontalAlignment','center');
@@ -2003,7 +2036,7 @@ classdef TutorialView < handle
                     obj.DetectionExplanation.Value = {
                         'Filled points are core points, hollow points are border points, crosses are noise, and diamonds are unweighted cluster centers.'
                         'Core neighborhoods connect into clusters; border points join a nearby core cluster but do not extend it. The point itself counts toward MinNumPoints.'
-                        'Only positive cluster labels contribute to centers. Noise (-1) is excluded. A cluster is a detection group, not a confirmed UAV identity or track.'};
+                        'The shipped example averages every returned alternative cluster ID. Primary labels still identify core, border, and noise points for inspection.'};
                 case 'DBSCAN neighborhood'
                     if isempty(r.ClusterLabels)
                         text(a,0.5,0.5,'No detections to inspect','HorizontalAlignment','center');
@@ -2049,16 +2082,17 @@ classdef TutorialView < handle
                 return;
             end
             hold(ax,'on'); colors = ax.ColorOrder;
+            primary = r.ClusterLabels; if isfield(r,'PrimaryLabels'), primary=r.PrimaryLabels; end
             for n = 1:height(r.ClusterTable)
                 id = r.ClusterTable.ClusterID(n); members = r.ClusterLabels==id;
-                core = members & r.CorePoints; border = members & ~r.CorePoints;
+                core = members & r.CorePoints & primary>0; border = members & ~r.CorePoints & primary>0;
                 color = colors(mod(n-1,size(colors,1))+1,:);
                 scatter(ax,r.DetectionValues(core,2),r.DetectionValues(core,1),24,color,'filled');
                 scatter(ax,r.DetectionValues(border,2),r.DetectionValues(border,1),24,color);
                 center = r.ClusterCenters(n,:); plot(ax,center(2),center(1),'kd','MarkerSize',9,'LineWidth',1.2);
                 text(ax,center(2),center(1),sprintf(' C%d',id));
             end
-            noise = r.ClusterLabels<=0;
+            noise = primary<=0;
             scatter(ax,r.DetectionValues(noise,2),r.DetectionValues(noise,1),24,'k','x');
             hold(ax,'off');
         end
@@ -2206,6 +2240,7 @@ classdef TutorialView < handle
             for n = 1:numel(settingsNames)
                 obj.SensingControls.(settingsNames{n}).Enable = obj.onOff(~busy);
             end
+            for n=1:numel(settingsNames), obj.SensingControls.(settingsNames{n}).Enable='off'; end
         end
 
         function renderSensing(obj)
@@ -2262,7 +2297,7 @@ classdef TutorialView < handle
                 'AoA',obj.SensingControls.AoA.Value,'Range',obj.SensingControls.Range.Value, ...
                 'FullFrame',strcmp(obj.SensingControls.Scope.Value,'Full frame'));
             s = isacTutorial.Models.SensingModel.slice(r,selection);
-            obj.SensingDimensionsLabel.Text = sprintf('%s slice: %d rows x %d columns. %s. Stored AoD responses use an exact rank-one factorization.', ...
+            obj.SensingDimensionsLabel.Text = sprintf('%s slice: %d rows x %d columns. %s. Original shipped-example matrix operations.', ...
                 stage,s.Shape(1),s.Shape(2),s.Fixed);
             a = obj.SensingAxes(1); b = obj.SensingAxes(2);
             reference = max(abs(s.Matrix),[],'all');
@@ -2288,7 +2323,7 @@ classdef TutorialView < handle
                     state = obj.ViewModel.State;
                     hold(a,'on');
                     scatter(a,state.AoA,state.SceneTable.ExcessRange_m,60,'x','LineWidth',1.5);
-                    for n = 1:2
+                    for n = 1:numel(state.AoA)
                         text(a,state.AoA(n),state.SceneTable.ExcessRange_m(n),sprintf(' UAV %d truth',n));
                     end
                     hold(a,'off');
@@ -2333,6 +2368,12 @@ classdef TutorialView < handle
             end
             if ~r.Settings.UseAoD && strcmp(stage,'AoD')
                 obj.SensingExplanation.Value = [{'AoD is bypassed: one identity factor is used, so there is no departure-angle scan.'};obj.SensingExplanation.Value];
+            end
+            if isfield(r,'Backend') && r.Backend=="shipped" && strcmp(stage,'AoD')
+                obj.SensingExplanation.Value = {
+                    'The shipped helper constructs Tx-index CSI using the precoder applied in each slot.'
+                    'Original operation: permute to [Tx,subcarrier,Rx,symbol], reshape, and multiply by txsv''.'
+                    'Tx-index values use the original per-slot SVD precoding; they are not independent antenna soundings.'};
             end
             obj.SensingSummaryTable.Data = r.StageSummary;
             obj.SensingSliceTable.Data = s.Table;
@@ -2618,7 +2659,7 @@ classdef TutorialView < handle
                 obj.CSIExplanation.Value = {
                     sprintf('Each matrix element is one complex channel response. Rows: %s. Columns: %s. Fixed: %s.',s.YLabel,s.XLabel,s.Fixed)
                     'The circle marks the selected sample. The channel sums background and target paths. Magnitude is not received power; a strong cell does not identify an individual path or angle.'
-                    'Measured effective CSI has one port. Projected Tx indices use Hproj = Heff x w^H; their columns are scaled copies. With normalized weights Hproj x w = Heff.'};
+                    'Effective CSI has one port. Original Tx-index CSI is reconstructed with the precoder actually used in each slot; it is not independent Tx sounding.'};
             end
             if strcmp(selection.Source,'EffectiveCSI')
                 sourceNote = 'Timing-restored sensing CSI restores the per-subcarrier phase associated with receiver alignment. Capture-leading samples are excluded from the physical timing offset.';
@@ -2677,7 +2718,7 @@ classdef TutorialView < handle
             obj.DMRSControls.Groups = obj.dmrsDropdown(side,11,'CDM groups without data',{'1','2'},'1',false);
             obj.DMRSControls.Doppler = obj.dmrsNumeric(side,12,'Example Doppler (Hz)',[-100000 100000],100,false);
             obj.DMRSControls.Delay = obj.dmrsNumeric(side,13,'Echo delay difference (ns)',[0 1000],22.4,false);
-            obj.DMRSControls.Generate = uibutton(side,'Text','Generate updated frame', ...
+            obj.DMRSControls.Generate = uibutton(side,'Text','Prepare updated configuration', ...
                 'ButtonPushedFcn',@(~,~) obj.generateWaveformPreview());
             obj.DMRSControls.Generate.Layout.Row = 14;
             obj.DMRSControls.Generate.Layout.Column = [1 2];
@@ -2960,7 +3001,7 @@ classdef TutorialView < handle
             obj.CommunicationControls.NoiseFigure = obj.communicationNumeric( ...
                 side,3,'Receiver noise figure (dB)',[0 30],5,true);
             obj.CommunicationControls.NoiseSeed = obj.communicationNumeric( ...
-                side,4,'Noise seed',[0 999999],103,true);
+                side,4,'Simulation RNG seed',[0 999999],103,true);
             obj.CommunicationControls.NoiseSeed.RoundFractionalValues = 'on';
             obj.CommunicationControls.CaptureOffset = obj.communicationNumeric( ...
                 side,5,'Capture leading samples',[0 2048],0,true);
@@ -3105,6 +3146,9 @@ classdef TutorialView < handle
             for k = 1:numel(names)
                 obj.CommunicationControls.(names{k}).Enable = obj.onOff(~busy);
             end
+            obj.CommunicationControls.CaptureOffset.Enable='off';
+            obj.CommunicationControls.Synchronize.Enable='off';
+            obj.CommunicationControls.Equalize.Enable='off';
             obj.CommunicationControls.Run.Enable = obj.onOff(hasWaveform && ~busy);
             obj.CommunicationControls.Cancel.Enable = obj.onOff(busy);
             obj.CommunicationControls.Export.Enable = obj.onOff(hasResult && ~busy);
@@ -3119,9 +3163,9 @@ classdef TutorialView < handle
             end
             obj.CommunicationExplanation.Value = {
                 'Received samples -> timing -> OFDM demodulation -> DM-RS channel estimate -> MMSE -> PDSCH demodulation -> LDPC/CRC.'
-                'The received constellation is amplitude-normalized only for display. Receiver calculations use the actual captured values.'
-                'Known generated transport blocks provide the bit-error reference. This lesson uses independent RV-0 blocks without HARQ combining.'
-                'Changing noise or receiver settings can reuse the same clean capture; changing the scene/channel/waveform requires new propagation.'};
+                'Normalize received display changes only the left plot. Equalized symbols and their ideal reference use the transmitter constellation scale. Receiver calculations use the actual captured values.'
+                'Known generated transport blocks provide the bit-error reference. The receiver uses the original HARQ and LDPC decoding workflow.'
+                'Changing noise, scene, channel, or waveform settings requires a new receiver run.'};
             if ~hasResult
                 obj.CommunicationDetailsLabel.Text = 'Generate in Tab 3, then transmit and decode the frame here.';
                 obj.CommunicationSlotTable.Data = [];
@@ -3159,28 +3203,46 @@ classdef TutorialView < handle
             mode = obj.CommunicationControls.View.Value;
             if strcmp(mode,'Constellations')
                 raw = double(data.RawSymbols(:,rx));
+                rawLabel = 'Received symbols';
+                rawSubtitle = 'Before MMSE';
                 if obj.CommunicationControls.Normalize.Value
                     raw = raw/sqrt(max(mean(abs(raw).^2),eps));
+                    rawLabel = 'Received symbols (normalized)';
+                    rawSubtitle = 'Before MMSE (normalized)';
                 end
                 indices = 1:min(numel(raw),4096);
-                scatter(axes(1),real(raw(indices)),imag(raw(indices)),10,'.');
-                xlabel(axes(1),'In-phase'); ylabel(axes(1),'Quadrature');
-                title(axes(1),sprintf('Received PDSCH: Rx %d, slot %d',rx,slot-1));
-                equalized = double(data.EqualizedSymbols(indices));
-                scatter(axes(2),real(equalized),imag(equalized),10,'.','DisplayName','Receiver symbols');
-                hold(axes(2),'on');
                 reference = unique(double(data.ReferenceSymbols));
+                referenceLabel = sprintf('Ideal %s symbols',char(result.WaveformSettings.Modulation));
+                scatter(axes(1),real(raw(indices)),imag(raw(indices)),10,'.', ...
+                    'DisplayName',rawLabel);
+                hold(axes(1),'on');
+                plot(axes(1),real(reference),imag(reference),'o', ...
+                    'LineStyle','none','DisplayName',referenceLabel);
+                hold(axes(1),'off');
+                xlabel(axes(1),'In-phase'); ylabel(axes(1),'Quadrature');
+                title(axes(1),{sprintf('Received: Rx %d, slot %d',rx,slot-1),rawSubtitle});
+                equalized = double(data.EqualizedSymbols(indices));
+                scatter(axes(2),real(equalized),imag(equalized),10,'.','DisplayName','Equalized symbols');
+                hold(axes(2),'on');
                 plot(axes(2),real(reference),imag(reference),'o', ...
-                    'LineStyle','none','DisplayName','Tx constellation reference');
+                    'LineStyle','none','DisplayName',referenceLabel);
                 hold(axes(2),'off');
                 xlabel(axes(2),'In-phase'); ylabel(axes(2),'Quadrature');
                 if settings.Equalize
-                    title(axes(2),'After MMSE: all Rx antennas combined');
+                    title(axes(2),{sprintf('After MMSE: slot %d',slot-1),'All Rx antennas combined'});
                 else
-                    title(axes(2),'Equalization skipped: raw Rx 1');
+                    title(axes(2),{sprintf('Slot %d: equalization skipped',slot-1),'Raw Rx 1 symbols'});
                 end
-                legend(axes(2),'show','Location','southoutside');
-                axis(axes(1),'equal'); axis(axes(2),'equal');
+                coordinates = [real(raw(indices));imag(raw(indices)); ...
+                    real(equalized);imag(equalized);real(reference);imag(reference)];
+                coordinates = coordinates(isfinite(coordinates));
+                limit = max(1.2,1.05*max(abs(coordinates)));
+                for k = 1:2
+                    axis(axes(k),'equal');
+                    xlim(axes(k),[-limit limit]); ylim(axes(k),[-limit limit]);
+                    pbaspect(axes(k),[1 1 1]);
+                    legend(axes(k),'show','Location','southoutside','FontSize',9,'NumColumns',1);
+                end
             elseif strcmp(mode,'Synchronization')
                 capture = data.CaptureMagnitude;
                 plot(axes(1),(0:numel(capture)-1)/result.SampleRate*1e6,capture);
@@ -3249,16 +3311,31 @@ classdef TutorialView < handle
             end
         end
 
+        function targetCountChanged(obj)
+            count = str2double(obj.Controls.NumTargets.Value);
+            [starts,ends] = isacTutorial.Models.ScenarioModel.defaultTargetWaypoints(count);
+            previous = obj.Controls.Waypoints.Data;
+            retained = min(count,size(previous,1)/2);
+            starts(1:retained,:) = previous(1:2:2*retained,:);
+            ends(1:retained,:) = previous(2:2:2*retained,:);
+            waypoints = zeros(2*count,3);
+            waypoints(1:2:end,:) = starts;
+            waypoints(2:2:end,:) = ends;
+            obj.Controls.Waypoints.Data = waypoints;
+            obj.parametersChanged();
+        end
+
         function parametersChanged(obj)
             p = obj.ViewModel.State.Parameters;
             stations = obj.Controls.Stations.Data;
             waypoints = obj.Controls.Waypoints.Data;
-            p.TxXY = stations(1,:);
-            p.RxXY = stations(2,:);
-            p.Target1Start = waypoints(1,:);
-            p.Target1End = waypoints(2,:);
-            p.Target2Start = waypoints(3,:);
-            p.Target2End = waypoints(4,:);
+            p.TxXY = stations(1,1:2);
+            p.RxXY = stations(2,1:2);
+            p.TxZ = stations(1,3);
+            p.RxZ = stations(2,3);
+            p.NumTargets = str2double(obj.Controls.NumTargets.Value);
+            p.TargetStarts = waypoints(1:2:end,:);
+            p.TargetEnds = waypoints(2:2:end,:);
             p.Duration = obj.Controls.Duration.Value;
             p.Time = min(obj.Controls.Time.Value,p.Duration);
             p.CarrierGHz = obj.Controls.Carrier.Value;
@@ -3297,9 +3374,16 @@ classdef TutorialView < handle
             end
             s = obj.ViewModel.State;
             p = s.Parameters;
-            obj.Controls.Stations.Data = [p.TxXY;p.RxXY];
-            obj.Controls.Waypoints.Data = [p.Target1Start;p.Target1End; ...
-                p.Target2Start;p.Target2End];
+            obj.Controls.Stations.Data = [s.TxPosition;s.RxPosition];
+            obj.Controls.NumTargets.Value = char(string(p.NumTargets));
+            waypoints = zeros(2*p.NumTargets,3);
+            waypoints(1:2:end,:) = p.TargetStarts;
+            waypoints(2:2:end,:) = p.TargetEnds;
+            obj.Controls.Waypoints.Data = waypoints;
+            names = strings(2*p.NumTargets,1);
+            names(1:2:end) = "UAV "+string((1:p.NumTargets).')+" start";
+            names(2:2:end) = "UAV "+string((1:p.NumTargets).')+" end";
+            obj.Controls.Waypoints.RowName = cellstr(names);
             obj.Controls.Duration.Value = p.Duration;
             obj.Controls.Time.Value = min(obj.Controls.Time.Value,p.Duration);
             obj.Controls.Time.Limits = [0 p.Duration];
@@ -3323,9 +3407,9 @@ classdef TutorialView < handle
                 'Total path (m)','Delay (ns)','Path rate (m/s)','Doppler (Hz)'};
             obj.PathTable.RowName = {};
             obj.GeometryLabel.Text = sprintf( ...
-                ['TRP-TRP bistatic | Baseline %.2f m | Altitude 10 m | ' ...
+                ['TRP-UE bistatic | Baseline %.2f m | Tx %.2f m, UE %.2f m | ' ...
                  'Wavelength %.2f mm | %d-element half-wave array, length %.2f cm'], ...
-                s.Baseline,s.Wavelength*1e3,p.NumAntennas,s.ArrayLength*100);
+                s.Baseline,p.TxZ,p.RxZ,s.Wavelength*1e3,p.NumAntennas,s.ArrayLength*100);
             obj.renderPlot();
             obj.renderChannel();
             obj.renderWaveform();
@@ -3368,12 +3452,12 @@ classdef TutorialView < handle
                 'LineWidth',2,'Color',colors(2,:),'HandleVisibility','off');
             plot3(ax,tx(1),tx(2),tx(3),'d','MarkerSize',10, ...
                 'MarkerFaceColor',colors(1,:),'Color',colors(1,:), ...
-                'DisplayName','Tx base station (10 m)');
+                'DisplayName',sprintf('Tx base station (%g m)',tx(3)));
             plot3(ax,rx(1),rx(2),rx(3),'s','MarkerSize',10, ...
                 'MarkerFaceColor',colors(2,:),'Color',colors(2,:), ...
-                'DisplayName','Rx base station (10 m)');
+                'DisplayName',sprintf('Rx UE (%g m)',rx(3)));
             text(ax,tx(1)+2,tx(2),tx(3)+0.8,'Tx BS');
-            text(ax,rx(1)+2,rx(2),rx(3)+0.8,'Rx BS');
+            text(ax,rx(1)+2,rx(2),rx(3)+0.8,'Rx UE');
             quiver3(ax,tx(1),tx(2),tx(3),10*cosd(p.TxBearing), ...
                 10*sind(p.TxBearing),0,0,'Color',colors(1,:), ...
                 'LineWidth',1.5,'HandleVisibility','off');
@@ -3384,10 +3468,10 @@ classdef TutorialView < handle
                 plot3(ax,[tx(1) rx(1)],[tx(2) rx(2)],[tx(3) rx(3)], ...
                     ':','LineWidth',1.5,'DisplayName','Direct baseline');
             end
-            for k = 1:2
+            for k = 1:p.NumTargets
                 path = s.Paths{k};
                 pos = s.Positions(k,:);
-                color = colors(k+2,:);
+                color = colors(mod(k+1,size(colors,1))+1,:);
                 plot3(ax,path(:,1),path(:,2),path(:,3),'--', ...
                     'Color',color,'HandleVisibility','off');
                 plot3(ax,pos(1),pos(2),pos(3),'^','MarkerSize',10, ...
@@ -3404,14 +3488,14 @@ classdef TutorialView < handle
             ylabel(ax,'Global y (m)');
             zlabel(ax,'Altitude (m)');
             title(ax,sprintf('Ground-truth scene at t = %.2f s; arrows show boresight',p.Time));
-            xy = [tx(1:2);rx(1:2);p.Target1Start;p.Target1End; ...
-                p.Target2Start;p.Target2End];
+            xy = [tx(1:2);rx(1:2);p.TargetStarts(:,1:2);p.TargetEnds(:,1:2)];
             lo = min(xy,[],1)-12;
             hi = max(xy,[],1)+12;
             axis(ax,'equal');
             xlim(ax,[lo(1) hi(1)]);
             ylim(ax,[lo(2) hi(2)]);
-            zlim(ax,[0 16]);
+            heights = [0;tx(3);rx(3);p.TargetStarts(:,3);p.TargetEnds(:,3)];
+            zlim(ax,[min(0,min(heights)-2) max(16,max(heights)+6)]);
             if strcmp(obj.Controls.View.Value,'Top-down (x-y)')
                 view(ax,2);
             else

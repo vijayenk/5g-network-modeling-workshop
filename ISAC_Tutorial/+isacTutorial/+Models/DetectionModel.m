@@ -7,7 +7,7 @@ classdef DetectionModel
                 'ThresholdFactor',1.5,'ProbabilityFalseAlarm',1e-3, ...
                 'AutomaticGuards',true,'GuardRange',5,'GuardAngle',6, ...
                 'TrainingRange',4,'TrainingAngle',6,'OSRankFraction',0.75, ...
-                'NonnegativeOnly',true,'EpsilonRange',10,'EpsilonAngle',10,'MinPoints',3);
+                'NonnegativeOnly',false,'EpsilonRange',10,'EpsilonAngle',10,'MinPoints',3);
         end
 
         function validate(s)
@@ -51,7 +51,7 @@ classdef DetectionModel
             end
             assert(~isempty(rows) && ~isempty(cols),'isacTutorial:CFARWindowTooLarge', ...
                 'No valid cells under test. Reduce guard/training bands or increase the Step 7 grid extent/count.');
-            [rr,cc] = ndgrid(rows,cols);
+            [rr,cc] = meshgrid(rows,cols);
             cuts = [rr(:).';cc(:).'];
             detector = phased.CFARDetector2D('Method',char(settings.Method), ...
                 'GuardBandSize',guard,'TrainingBandSize',training, ...
@@ -76,11 +76,14 @@ classdef DetectionModel
             features = [rangeGrid(detectionIndices(1,:)).',angleGrid(detectionIndices(2,:)).'];
             strengths = map(linear(hits)); strengths = strengths(:);
             sendProgress(struct('Phase',"Clustering detected range/angle values",'Fraction',0.55));
-            labels = zeros(0,1); counts = zeros(0,1); core = false(0,1);
+            labels = zeros(0,1); primaryLabels = zeros(0,1); counts = zeros(0,1); core = false(0,1);
             if ~isempty(features)
-                clusterer = clusterDBSCAN('Epsilon',[settings.EpsilonRange settings.EpsilonAngle], ...
+                epsilon = [settings.EpsilonRange settings.EpsilonAngle];
+                if settings.EpsilonRange==settings.EpsilonAngle, epsilon=settings.EpsilonRange; end
+                clusterer = clusterDBSCAN('Epsilon',epsilon, ...
                     'MinNumPoints',settings.MinPoints);
-                labels = clusterer(features);
+                [primaryLabels,alternativeIDs] = clusterer(features);
+                labels = alternativeIDs(:);
                 counts = zeros(size(labels));
                 for n = 1:size(features,1)
                     delta = (features-features(n,:))./[settings.EpsilonRange settings.EpsilonAngle];
@@ -88,15 +91,16 @@ classdef DetectionModel
                 end
                 core = counts>=settings.MinPoints;
             end
-            ids = unique(labels(labels>0));
+            ids = unique(labels);
             centers = zeros(numel(ids),2); sizes = zeros(numel(ids),1);
             for n = 1:numel(ids)
                 members = labels==ids(n);
-                centers(n,:) = mean(features(members,:),1);
+                values = features(members,:).';
+                centers(n,:) = mean(values,2).';
                 sizes(n) = nnz(members);
             end
             types = repmat("Border",numel(labels),1);
-            types(core) = "Core"; types(labels<=0) = "Noise";
+            types(core) = "Core"; types(primaryLabels<=0) = "Noise";
             r.Input = input; r.Settings = settings; r.Revision = revision;
             r.Map = map; r.Guards = guard; r.Training = training; r.Offset = offset;
             r.NumTraining = nTraining; r.Beamwidth = beamwidth;
@@ -105,6 +109,7 @@ classdef DetectionModel
             r.ThresholdMap = thresholdMap; r.NoiseMap = noiseMap;
             r.DetectionIndices = detectionIndices; r.DetectionValues = features;
             r.Strengths = strengths; r.ClusterLabels = labels;
+            r.PrimaryLabels = primaryLabels;
             r.NeighborCounts = counts; r.CorePoints = core; r.PointTypes = types;
             r.ClusterCenters = centers;
             r.DetectionTable = table((1:numel(labels)).',features(:,1),features(:,2),strengths, ...
@@ -112,7 +117,7 @@ classdef DetectionModel
                 'ClusterID','NeighborhoodCount','PointType'});
             r.ClusterTable = table(ids,centers(:,1),centers(:,2),sizes, ...
                 'VariableNames',{'ClusterID','MeanRange_m','MeanAoA_deg','Points'});
-            r.Note = 'CFAR operates on integrated amplitude. Auto Pfa is nominal; Custom factor requires empirical tuning. Noise labels are excluded from cluster centers.';
+            r.Note = 'CFAR operates on integrated amplitude. Auto Pfa is nominal; Custom factor requires empirical tuning. Centers use the original alternative cluster IDs.';
             sendProgress(struct('Phase',"CFAR and DBSCAN ready",'Fraction',1));
         end
 

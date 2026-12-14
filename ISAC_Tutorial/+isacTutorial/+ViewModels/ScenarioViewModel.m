@@ -44,6 +44,7 @@ classdef ScenarioViewModel < handle
         DetectionRevision double = 0
         TimelineRevision double = 0
         TimelineInputSignature struct = struct()
+        ShippedSessionID string = ""
     end
 
     methods
@@ -232,6 +233,16 @@ classdef ScenarioViewModel < handle
 
         function finishCommunication(obj,result)
             obj.CommunicationBusy = false;
+            if isfield(result,'GeneratedWaveform')
+                if ~isequal(result.WaveformSettings,obj.WaveformSettings) ...
+                        || ~isequal(result.Parameters,obj.State.Parameters) ...
+                        || ~isequal(result.ChannelSettings,obj.ChannelSettings) ...
+                        || ~isequal(result.Settings,obj.CommunicationSettings)
+                    obj.CommunicationStatus="Inputs changed during reception. Run the receiver again.";
+                    return;
+                end
+                obj.WaveformModel.setGenerated(result.GeneratedWaveform);
+            end
             if ~obj.communicationMatches(result) ...
                     || ~isequal(result.Settings,obj.CommunicationSettings)
                 obj.CommunicationStatus = "Inputs changed during reception. Run the receiver again.";
@@ -272,9 +283,11 @@ classdef ScenarioViewModel < handle
                 && ~isempty(fieldnames(obj.WaveformGenerated)), ...
                 'isacTutorial:NoSensingCSI','Receive the current frame in Step 4 or 6 first.');
             request.CSI = obj.CommunicationResult.EffectiveCSI;
+            if isfield(obj.CommunicationResult,'OriginalCSI'), request.CSI=obj.CommunicationResult.OriginalCSI; end
             request.Parameters = obj.State.Parameters;
             request.Waveform = struct('HelperConfig',obj.WaveformGenerated.HelperConfig, ...
                 'PrecodingMatrix',obj.WaveformGenerated.PrecodingMatrix);
+            if isfield(obj.WaveformGenerated,'Backend'), request.Waveform.Backend=obj.WaveformGenerated.Backend; end
             request.Settings = obj.SensingSettings;
             r = obj.CommunicationResult;
             request.Signature = struct('Parameters',r.Parameters, ...
@@ -342,9 +355,10 @@ classdef ScenarioViewModel < handle
                 return;
             end
             obj.DetectionResult = result;
+            noiseLabels=result.ClusterLabels; if isfield(result,'PrimaryLabels'), noiseLabels=result.PrimaryLabels; end
             obj.DetectionStatus = sprintf('%d tested cells; %d detections; %d clusters; %d noise points.', ...
                 nnz(result.TestedMap),numel(result.ClusterLabels),height(result.ClusterTable), ...
-                nnz(result.ClusterLabels<=0));
+                nnz(noiseLabels<=0));
             obj.Status = "Step 8: " + obj.DetectionStatus;
         end
 
@@ -372,10 +386,13 @@ classdef ScenarioViewModel < handle
             assert(~isempty(fieldnames(obj.WaveformGenerated)), ...
                 'isacTutorial:NoTimelineWaveform','Generate a waveform in Step 3 or 5 first.');
             isacTutorial.Models.TimelineModel.validate(obj.TimelineSettings,obj.State.Parameters.Duration);
+            isacTutorial.Models.TimelineModel.trackingGeometry(obj.State.Parameters);
             index = numel(obj.TimelineFrames)+1;
             assert(index<=obj.TimelineSettings.FrameCount, ...
                 'isacTutorial:TimelineComplete','All configured frames are complete. Reset to start again.');
             request.Index = index; request.Revision = obj.TimelineRevision;
+            if obj.ShippedSessionID=="", obj.ShippedSessionID=string(tempname); end
+            request.SessionID=obj.ShippedSessionID;
             request.Settings = obj.TimelineSettings; request.Parameters = obj.State.Parameters;
             request.Waveform = obj.WaveformGenerated; request.ChannelSettings = obj.ChannelSettings;
             request.CommunicationSettings = obj.CommunicationSettings;
@@ -481,6 +498,8 @@ classdef ScenarioViewModel < handle
             obj.invalidateCommunicationIfStale();
             if ~obj.WaveformPreview.IsValid
                 obj.WaveformStatus = obj.WaveformPreview.Error;
+            elseif ~isempty(fieldnames(obj.WaveformGenerated)) && isfield(obj.WaveformGenerated,'IsConfigurationOnly') && obj.WaveformGenerated.IsConfigurationOnly
+                obj.WaveformStatus = "NR configuration ready. Click Generate NR signal to inspect a transmit frame.";
             elseif ~isempty(fieldnames(obj.WaveformGenerated))
                 obj.WaveformStatus = sprintf( ...
                     '%d samples x %d Tx antennas; %.2f MHz sampling; %.3f W total average.', ...
@@ -548,6 +567,7 @@ classdef ScenarioViewModel < handle
             if ~force && isequal(signature,obj.TimelineInputSignature), return; end
             obj.TimelineInputSignature = signature;
             obj.TimelineRevision = obj.TimelineRevision+1;
+            obj.ShippedSessionID=string(tempname);
             obj.TimelineFrames = struct([]);
             if obj.TimelineBusy
                 obj.TimelineStatus = "Inputs changed; the pending frame will be discarded.";
