@@ -78,18 +78,21 @@ classdef ChannelModel < handle
                 "has been transmitted or decoded at this stage.";
         end
 
-        function result = generate(parameters,settings)
+        function result = generate(parameters,settings,sendProgress)
             arguments
                 parameters (1,1) struct
                 settings (1,1) struct
+                sendProgress (1,1) function_handle = @(~) []
             end
             model = isacTutorial.Models.ScenarioModel;
             cleanup = onCleanup(@() delete(model));
+            sendProgress(struct('Phase',"Configuring the channel",'Fraction',0.05));
             model.configure(parameters);
             scenario = isacTutorial.Models.ChannelModel.applySettings( ...
                 model.exportScenario(),settings);
             scenario.Channel.ChannelFiltering = false;
             details = info(scenario.Channel);
+            sendProgress(struct('Phase',"Preparing channel delay results",'Fraction',0.9));
             groups = ["Background";"UAV 1";"UAV 2"];
             counts = cellfun(@numel,details.PathDelays).';
             minimumDelays = cellfun(@(v) min([v(:);NaN],[],'omitnan'), ...
@@ -108,6 +111,7 @@ classdef ChannelModel < handle
             result.TargetPowerMultiplier = 10^(settings.TargetPowerOffset/10);
             result.BackgroundPowerMultiplier = 10^(settings.BackgroundPowerOffset/10);
             clear cleanup;
+            sendProgress(struct('Phase',"Channel realization ready",'Fraction',1));
         end
     end
 

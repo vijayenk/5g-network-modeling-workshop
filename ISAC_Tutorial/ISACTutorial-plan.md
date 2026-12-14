@@ -2,6 +2,23 @@
 
 ## Current delivery: conclusion and complete ten-step navigation
 
+### MATLAB Online execution compatibility
+
+Auto execution is the default in both launcher and view constructor.
+MW_DDUX_APP_NAME=MATLAB_ONLINE selects client execution immediately;
+desktop selects process workers with the existing client fallback.
+Explicit client/process modes override environment-based selection.
+
+Keep process-worker execution on supported desktop installations. In Auto
+mode, fall back to main-session execution if process-pool creation is not
+supported (including MATLAB Online), without switching this channel to
+unsupported thread workers. Provide an explicit client mode for testing
+and deployment. Reuse the compute functions and completion callbacks;
+yield through progress callbacks and check cooperative cancellation.
+Use an iterative task queue for timeline playback to avoid recursive
+client calls. Document that individual library calls finish before a
+cancel request can be observed. Preserve the existing layout update.
+
 ### MATLAB Online layout update
 
 Enable native horizontal/vertical scrolling on each lesson's outer grid

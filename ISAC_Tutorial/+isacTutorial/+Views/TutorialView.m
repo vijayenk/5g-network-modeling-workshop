@@ -117,15 +117,25 @@ classdef TutorialView < handle
         UpdatingLayout logical = false
         LastLayoutSize double = [NaN NaN]
         LastControlsVisibility double = NaN
+        ExecutionMode string = "auto"
+        UseClientExecution logical = false
+        ClientTaskName string = ""
+        ClientDispatcherRunning logical = false
+        ClientTaskQueue cell = {}
     end
 
     methods
-        function obj = TutorialView(vm,windowSize)
+        function obj = TutorialView(vm,windowSize,executionMode)
             arguments
                 vm (1,1) isacTutorial.ViewModels.ScenarioViewModel
                 windowSize (1,2) double {mustBeFinite,mustBePositive} = [1100 600]
+                executionMode (1,1) string {mustBeMember(executionMode,["auto","client","process"])} = "auto"
             end
             obj.ViewModel = vm;
+            obj.ExecutionMode = executionMode;
+            appName = getenv('MW_DDUX_APP_NAME');
+            obj.UseClientExecution = executionMode=="client" || ...
+                (executionMode=="auto" && strcmp(appName,'MATLAB_ONLINE'));
             screenSize = get(groot,'ScreenSize');
             % MATLAB Online's server screen can exceed the browser viewport.
             windowWidth = min(windowSize(1),max(640,screenSize(3)-80));
@@ -198,8 +208,10 @@ classdef TutorialView < handle
             obj.buildConclusion();
             obj.ChannelTask.Fcn = @isacTutorial.Models.ChannelModel.generate;
             obj.ChannelTask.CompleteFcn = @obj.onChannelComplete;
+            obj.ChannelTask.ProgressFcn = @obj.onChannelProgress;
             obj.WaveformTask.Fcn = @isacTutorial.Models.WaveformModel.generate;
             obj.WaveformTask.CompleteFcn = @obj.onWaveformComplete;
+            obj.WaveformTask.ProgressFcn = @obj.onWaveformProgress;
             obj.CommunicationTask.Fcn = @isacTutorial.Models.CommunicationModel.receive;
             obj.CommunicationTask.CompleteFcn = @obj.onCommunicationComplete;
             obj.CommunicationTask.ProgressFcn = @obj.onCommunicationProgress;
@@ -1035,6 +1047,10 @@ classdef TutorialView < handle
             end
         end
 
+        function onChannelProgress(obj,progress)
+            obj.ViewModel.channelProgress(progress);
+        end
+
         function buildWaveform(obj)
             main = uigridlayout(obj.WaveformTab,[1 2]);
             main.ColumnWidth = {330,'1x'};
@@ -1344,6 +1360,10 @@ classdef TutorialView < handle
             end
         end
 
+        function onWaveformProgress(obj,progress)
+            obj.ViewModel.waveformProgress(progress);
+        end
+
         function exportWaveform(obj)
             try
                 waveform = obj.ViewModel.exportWaveform();
@@ -1354,22 +1374,30 @@ classdef TutorialView < handle
         end
 
         function ensureProcessPool(obj)
-            pool = gcp('nocreate');
-            if isempty(pool)
-                progress = uiprogressdlg(obj.UIFigure, ...
-                    'Title','Starting worker', ...
-                    'Message','Starting a separate MATLAB process...', ...
-                    'Indeterminate','on');
-                progressCleanup = onCleanup(@() close(progress));
-                pool = parpool('Processes',1);
-                clear progressCleanup;
+            if obj.ClientTaskName~=""
+                error('isacTutorial:ClientBusy','The current task is still finishing. Wait before starting another task.');
             end
-            if ~isa(pool,'parallel.ProcessPool')
-                error('isacTutorial:ProcessPoolRequired', ...
-                    ['This app uses a process-based pool. The active pool is ' ...
-                     'thread-based and was left unchanged.']);
+            if obj.UseClientExecution, return; end
+            try
+                pool = gcp('nocreate');
+                if isempty(pool)
+                    progress = uiprogressdlg(obj.UIFigure,'Title','Starting worker', ...
+                        'Message','Checking process-worker availability...', ...
+                        'Indeterminate','on');
+                    progressCleanup = onCleanup(@() close(progress));
+                    pool = parpool('Processes',1);
+                    clear progressCleanup;
+                end
+                if ~isa(pool,'parallel.ProcessPool')
+                    error('isacTutorial:ProcessPoolRequired','The active pool is thread-based. This channel requires process workers or MATLAB-session execution.');
+                end
+                obj.ProcessPool = pool;
+            catch exception
+                if obj.ExecutionMode=="process", rethrow(exception); end
+                obj.UseClientExecution = true;
+                obj.ProcessPool = [];
+                obj.StatusLabel.Tooltip = "Using the main MATLAB session because process workers are unavailable: " + string(exception.message);
             end
-            obj.ProcessPool = pool;
         end
 
         function buildConclusion(obj)
@@ -3419,6 +3447,10 @@ classdef TutorialView < handle
         function startBackground(app, taskName, varargin)
         % startBackground  Launch a background task. Pass task arguments after the name.
         %   app.startBackground('TaskName', arg1, arg2, ...)
+            if app.UseClientExecution
+                app.enqueueClientTask(taskName,varargin);
+                return;
+            end
             task = app.(taskName);
             if task.Running
                 error('Background work is already running. Cancel it first.');
@@ -3440,6 +3472,78 @@ classdef TutorialView < handle
                 afterAll(task.Future, @(f) app.handleBackgroundComplete(taskName, f, generation), 0, 'PassFuture', true);
             end
             app.(taskName) = task;
+        end
+
+        function enqueueClientTask(app,taskName,args)
+            app.ClientTaskQueue{end+1} = {taskName,args};
+            if app.ClientDispatcherRunning, return; end
+            app.ClientDispatcherRunning = true;
+            cleanup = onCleanup(@() app.finishClientDispatcher());
+            while isvalid(app) && ~isempty(app.ClientTaskQueue)
+                entry = app.ClientTaskQueue{1}; app.ClientTaskQueue(1) = [];
+                taskArguments = entry{2};
+                app.executeClientTask(entry{1},taskArguments{:});
+            end
+            clear cleanup;
+        end
+
+        function finishClientDispatcher(app)
+            if isvalid(app), app.ClientDispatcherRunning = false; app.ClientTaskQueue = {}; end
+        end
+
+        function executeClientTask(app,taskName,varargin)
+            task = app.(taskName);
+            if task.Running, error('Background work is already running. Cancel it first.'); end
+            task.Running = true; task.StopRequested = false; task.Generation = task.Generation+1;
+            generation = task.Generation; app.(taskName) = task;
+            app.ClientTaskName = string(taskName);
+            cleanup = onCleanup(@() app.finishClientTask());
+            result = []; exception = []; wasCancelled = false;
+            try
+                drawnow;
+                app.checkClientCancellation(taskName,generation);
+                inputs = varargin;
+                if ~isempty(task.ProgressFcn)
+                    inputs{end+1} = @(msg) app.clientProgress(taskName,generation,msg);
+                end
+                nOut = max(0,nargout(task.Fcn)); outputs = cell(1,nOut);
+                if nOut==0
+                    task.Fcn(inputs{:});
+                else
+                    [outputs{:}] = task.Fcn(inputs{:});
+                    if nOut==1, result = outputs{1}; else, result = outputs; end
+                end
+                app.checkClientCancellation(taskName,generation);
+            catch caught
+                wasCancelled = strcmp(caught.identifier,'isacTutorial:Cancelled');
+                if ~wasCancelled, exception = caught; end
+            end
+            clear cleanup;
+            if ~isvalid(app), return; end
+            current = app.(taskName);
+            if current.Generation~=generation, return; end
+            current.Running = false; app.(taskName) = current;
+            task.CompleteFcn(result,exception,wasCancelled);
+        end
+
+        function finishClientTask(app)
+            if isvalid(app), app.ClientTaskName = ""; end
+        end
+
+        function checkClientCancellation(app,taskName,generation)
+            if ~isvalid(app), error('isacTutorial:Cancelled','Task cancelled.'); end
+            task = app.(taskName);
+            if task.StopRequested || task.Generation~=generation
+                error('isacTutorial:Cancelled','Task cancelled.');
+            end
+        end
+
+        function clientProgress(app,taskName,generation,msg)
+            app.checkClientCancellation(taskName,generation);
+            task = app.(taskName);
+            if ~isempty(task.ProgressFcn), task.ProgressFcn(msg); end
+            drawnow limitrate;
+            app.checkClientCancellation(taskName,generation);
         end
 
         function cancelBackground(app, taskName)
@@ -3512,6 +3616,10 @@ classdef TutorialView < handle
         end
 
         function cleanupBackground(obj)
+            names = {'ChannelTask','WaveformTask','CommunicationTask','SensingTask','DetectionTask','TimelineTask'};
+            for n = 1:numel(names)
+                task = obj.(names{n}); task.StopRequested = true; obj.(names{n}) = task;
+            end
             if ~isempty(obj.ChannelTask.Future)
                 cancel(obj.ChannelTask.Future);
             end

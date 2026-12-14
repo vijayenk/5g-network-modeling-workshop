@@ -143,6 +143,12 @@ classdef ScenarioViewModel < handle
             obj.ChannelModel.setPreview(result);
         end
 
+        function channelProgress(obj,progress)
+            if obj.ChannelBusy
+                obj.ChannelStatus = sprintf('%s (%.0f%%)',char(progress.Phase),100*progress.Fraction);
+            end
+        end
+
         function failChannelGeneration(obj,message)
             obj.ChannelBusy = false;
             obj.ChannelStatus = string(message);
@@ -179,6 +185,12 @@ classdef ScenarioViewModel < handle
                 return;
             end
             obj.WaveformModel.setGenerated(result);
+        end
+
+        function waveformProgress(obj,progress)
+            if obj.WaveformBusy
+                obj.WaveformStatus = sprintf('%s (%.0f%%)',char(progress.Phase),100*progress.Fraction);
+            end
         end
 
         function failWaveformGeneration(obj,message)

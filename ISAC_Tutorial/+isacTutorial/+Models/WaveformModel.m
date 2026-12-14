@@ -171,12 +171,14 @@ classdef WaveformModel < handle
             end
         end
 
-        function result = generate(settings,parameters)
+        function result = generate(settings,parameters,sendProgress)
             arguments
                 settings (1,1) struct
                 parameters (1,1) struct
+                sendProgress (1,1) function_handle = @(~) []
             end
             settings = isacTutorial.Models.WaveformModel.withDefaults(settings);
+            sendProgress(struct('Phase',"Configuring the NR waveform",'Fraction',0.05));
             preview = isacTutorial.Models.WaveformModel.calculatePreview(settings,parameters);
             assert(preview.IsValid,'isacTutorial:InvalidWaveform',char(preview.Error));
             cfg = nrDLCarrierConfig(char(preview.FrequencyRange), ...
@@ -210,7 +212,9 @@ classdef WaveformModel < handle
             pdsch.EnablePTRS = false;
             pdsch.PrecodingMatrix = ones(parameters.NumAntennas,1)/sqrt(parameters.NumAntennas);
             cfg.PDSCH = {pdsch};
+            sendProgress(struct('Phase',"Generating the NR waveform",'Fraction',0.2));
             [samples,details] = nrWaveformGenerator(cfg);
+            sendProgress(struct('Phase',"Preparing waveform results",'Fraction',0.85));
             rawPower = mean(sum(abs(samples).^2,2));
             assert(rawPower>0,'isacTutorial:EmptyWaveform','The generated waveform has zero power.');
             gain = sqrt(preview.RequestedPowerW/rawPower);
@@ -239,6 +243,7 @@ classdef WaveformModel < handle
             result.Frequency = frequency;
             result.SpectrumDB = 10*log10(max(spectrum,realmin)/max(spectrum));
             result.AntennaGridSize = size(details.ResourceGrids(1).ResourceGridBWP);
+            sendProgress(struct('Phase',"Waveform ready",'Fraction',1));
         end
     end
 

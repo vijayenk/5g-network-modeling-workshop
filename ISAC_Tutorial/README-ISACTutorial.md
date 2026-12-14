@@ -2,6 +2,20 @@
 
 Run `app = runISACTutorial;` from this example folder in MATLAB.
 
+**Automatic execution is the default:** `app = runISACTutorial;` checks
+`getenv('MW_DDUX_APP_NAME')`. When it equals `MATLAB_ONLINE`, tasks run in
+the main MATLAB session without attempting pool creation. Otherwise the
+app uses a desktop process pool, with client fallback if it is unavailable.
+Explicit `ExecutionMode="client"` or `ExecutionMode="process"` overrides
+automatic selection; process mode requires a process pool.
+
+Main-session execution uses the same algorithms and results, with progress
+updates and cooperative cancellation between processing blocks. An
+individual channel/waveform library call must return before a cancel
+request can be handled. Timeline playback uses an iterative task queue.
+Thread workers are not used for this channel because its CDL operations
+are not thread compatible.
+
 The default window is **1100 × 600 pixels** to fit more comfortably in
 MATLAB Online. You can request a smaller initial size, for example
 `app = runISACTutorial([1000 580]);`. Resizing below 1050 pixels wide switches
@@ -61,7 +75,13 @@ Introduce only the pilot basics necessary for communication in Tab 3. Keep the d
 - Export uses the current channel settings, including the selected offsets, environment, and seed.
 - This step does not yet generate or decode a PDSCH frame.
 
-Generation requires **Parallel Computing Toolbox** and uses a process-based pool, because the channel model's `nrCDLChannel.swapTransmitAndReceive` operation is not supported on thread workers. If no pool exists, the first Generate action starts one with visible progress. An existing thread pool is left unchanged and a message explains that a process pool is required. Closing the app cancels its generation future; the MATLAB pool remains available for reuse.
+On supported desktops, generation uses a process-based pool because the
+channel model's `nrCDLChannel.swapTransmitAndReceive` operation is not
+supported on thread workers. The first Generate action tries to start a
+process worker. If pool creation is unavailable, including in MATLAB
+Online, Auto mode uses the main MATLAB session. An existing thread pool
+is left unchanged and main-session execution is used. Closing the app
+cancels outstanding work; an existing MATLAB pool remains available for reuse.
 
 Model delay generation starts with a 61.44 MHz preview sample rate. Valid waveform changes in Step 3 update that rate and invalidate existing channel realizations. Path counts depend on the seed and current geometry. For the initial coplanar scene at time zero and default settings, the generated counts are 17 background entries, 4 UAV 1 entries, and 4 UAV 2 entries, combined into 23 unique filter delays.
 
@@ -70,7 +90,7 @@ Model delay generation starts with a 61.44 MHz preview sample rate. Valid wavefo
 - Configure bandwidth, requested occupancy, SCS, modulation, total average Tx power, and OFDM windowing percentage. This teaching UI supports bandwidths up to 100 MHz and SCS values 15/30/60/120 kHz. Valid combinations depend on the NR frequency range derived from the carrier in Step 1. The waveform lesson supports the classic FR1 range up to 7.125 GHz and FR2-1 from 24.25 to 52.6 GHz; other RF bands remain geometry-only experiments in Step 1.
 - Whole-RB allocation follows the example's occupancy calculation. The baseline is 50 MHz, occupancy 0.9, and SCS 60 kHz: 62 RBs, 744 active subcarriers, 44.64 MHz occupied bandwidth, 1024-point FFT, and 61.44 MHz sampling.
 - Resource allocation and CP-length views are available before generation. Choose One RB or Full grid. A Settings table checkbox reveals all calculated values while preserving plot space by default.
-- **Generate transmitted frame** uses `nrDLCarrierConfig` and `nrWaveformGenerator` on the process worker. It generates one 10 ms PDSCH frame and maps one layer to the Step 1 antenna count with equal normalized weights. SSB, PDCCH, and CSI-RS are disabled to isolate PDSCH.
+- **Generate transmitted frame** uses `nrDLCarrierConfig` and `nrWaveformGenerator` using the selected execution mode. It generates one 10 ms PDSCH frame and maps one layer to the Step 1 antenna count with equal normalized weights. SSB, PDCCH, and CSI-RS are disabled to isolate PDSCH.
 - Baseline DM-RS is type 1, mapping A, single-symbol, additional position 2, one CDM group without data, port 0. Tab 5 changes these settings after communication recovery and updates this tab's preview and generated configuration.
 - Data is deterministic PN9-ITU, with LDPC coding at target rate 490/1024 and RV 0. The generated result retains actual transport blocks, codewords, resource indices, and reference symbols for later decoding.
 - Power is normalized using the generated frame's total average power and `sqrt(db2pow(TxPowerDBm-30)/rawAveragePower)`. At 46 dBm the total is 39.81 W; eight equal antenna outputs each carry about 4.98 W. This uses the intended power conversion and does not reproduce the original helper's extra-square-root conversion.
@@ -94,7 +114,7 @@ The tutorial changes are confined to the app and its documentation. The Introduc
 - Capture-leading samples represent an artificial capture timing offset, not extra physical propagation distance. Disabling synchronization need not cause failure if the remaining delay fits inside the CP; larger capture offsets demonstrate the effect more clearly.
 - The clean channel capture is cached. Changing only receiver settings reuses it and reruns noise/receiver processing. Changing geometry, channel settings, or the transmitted waveform requires new propagation. Outdated results are rejected; cancellation and close cleanup stop the active future.
 - The exported `isacTutorialReception` contains received samples, received grids, estimated effective CSI, timing-restored effective CSI for later sensing, slot-level symbols/bits, and results. It does not contain independently estimated physical Tx channels or UAV detections/tracks.
-- Generation/processing uses the process pool described in Step 2. The first actual channel propagation can take longer than a receiver-only replay; progress is displayed while it runs.
+- Generation/processing uses the execution mode described in Step 2. The first actual channel propagation can take longer than a receiver-only replay; progress is displayed while it runs.
 
 ## Step 5: DM-RS and sensing limits
 
@@ -105,7 +125,7 @@ The tutorial changes are confined to the app and its documentation. The Introduc
 - **Delay separation** plots ideal full-band response magnitudes for two echoes separately, alongside the residual subcarrier phase. Change the echo delay difference and compare it with `1/B`. Resolution is approximately `1/B` in delay or `c/B` in bistatic excess range; it is not the smallest detectable delay or a hard separation threshold.
 - Delay ambiguity is calculated from the greatest common divisor of the selected port's pilot subcarrier differences: `Tdelay = 1/DeltaF`. The baseline type 1 pattern gives 8.3333 us, while type 2's adjacent pilot pairs give 16.6667 us at 60 kHz SCS. The original centered-grid half-period is displayed separately. Practical interpolation, noise, multipath, coding averages, and windowing can affect sensing.
 - **Detailed tables** reveals the limit/readout table and pilot timing table; in Port codes it shows the actual port weights. Tables are hidden initially to enlarge the plots.
-- Pilot changes invalidate generated waveform and reception data. **Generate updated frame** uses the existing process-worker waveform generator and real reference metadata. **Open Communication** returns to Tab 4 to rerun decoding with those pilots. Cancellation and stale-result handling use the existing pipeline. Doppler/delay example controls and display selectors do not invalidate the waveform.
+- Pilot changes invalidate generated waveform and reception data. **Generate updated frame** uses the existing waveform generator in the selected execution mode and real reference metadata. **Open Communication** returns to Tab 4 to rerun decoding with those pilots. Cancellation and stale-result handling use the existing pipeline. Doppler/delay example controls and display selectors do not invalidate the waveform.
 
 ## Step 6: CSI explorer
 
@@ -121,7 +141,7 @@ The tutorial changes are confined to the app and its documentation. The Introduc
 
 ## Step 7: Sensing processing
 
-- Open Step 7 from the top navigation, tab strip, or Introduction. **Process CSI** consumes the current timing-restored CSI from Step 4/6 and runs on the existing process pool. It reports progress and supports cancellation. Changed inputs invalidate results; late results for an earlier reception or processing settings are discarded.
+- Open Step 7 from the top navigation, tab strip, or Introduction. **Process CSI** consumes the current timing-restored CSI from Step 4/6 and uses the selected execution mode. It reports progress and supports cancellation. Changed inputs invalidate results; late results for an earlier reception or processing settings are discarded.
 - Explore five stages: **Background suppression**, **AoD**, **Range**, **AoA**, and **Energy integration**. Choose a frame symbol, Rx antenna, AoD/AoA candidate angle, and range. The nearest actual grid point is used and reported. Selected-slot/full-frame scope changes displayed slow-time slices; processing and the integrated map use the full frame.
 - **Suppress background** removes the mean across symbols separately for each subcarrier/Rx. This equals an FFT along the symbol dimension, setting the first bin to zero, and inverse FFT, up to numerical rounding. Before/after panels share an amplitude reference and report retained energy. The filter removes constant components; time-varying clutter remains, and low-Doppler targets can also be attenuated.
 - **AoD** scans the projected Tx indices using `txsv'`. With one pilot port, `Hproj = Heff*w^H`, so the AoD factor is `g = txsv^H*conj(w)`. It does not independently establish physical UAV AoD. **Include projected AoD scan** can be disabled, replacing this stage with one identity factor.
@@ -135,7 +155,7 @@ The tutorial changes are confined to the app and its documentation. The Introduc
 
 ## Step 8: CFAR and DBSCAN
 
-- Open Step 8 from the top navigation, tab strip, or Introduction. **Detect and cluster** uses the current Step 7 range-AoA map on the existing process pool. Input/settings changes clear results; cancellation, restart, and revision checks prevent old jobs from replacing current results.
+- Open Step 8 from the top navigation, tab strip, or Introduction. **Detect and cluster** uses the current Step 7 range-AoA map in the selected execution mode. Input/settings changes clear results; cancellation, restart, and revision checks prevent old jobs from replacing current results.
 - Choose CA, GOCA, SOCA, or OS CFAR. **Auto** starts at nominal `ProbabilityFalseAlarm = 0.001`, matching the example. **Custom** starts with factor 1.5 and computes `threshold = factor * localEstimate`. Auto/Custom enables the relevant control; Pfa is unused in Custom mode. OS uses the selected fraction of the available ordered training values.
 - The input remains Step 7's **integrated amplitude**, not a single-pulse square-law power image. Auto's requested Pfa is nominal and has not been calibrated for these integrated/correlated cells. Pfa means `P(detection | no target)`, not `P(no target | detection)`. Custom factors require empirical tuning.
 - **Guards from resolution** calculates `ceil(resolution/gridStep)+1` independently for range and AoA, using `ap2beamwidth` as the approximate broadside angular resolution. You can switch to manual guards and edit training bands. All band widths are per side. The baseline has range/angle guards `[5,6]`, training `[4,6]`, and 332 training cells.
@@ -157,7 +177,7 @@ The tutorial changes are confined to the app and its documentation. The Introduc
 - **View** shows the four-chart Dashboard or enlarges Communication, Range-AoA, Cartesian tracks, or Speed to fill the plot area. Individual views include legends; the dashboard's readout identifies markers, line styles, and constellation series.
 - The dashboard shows raw/equalized constellations with Tx reference points, the range-AoA map with cluster measurements and geometric truth, Cartesian cluster measurements/tracks with true UAV trajectories, and true/estimated horizontal speeds. Raw constellation normalization is display-only. Triangles/U1/U2 are truth, crosses are Cartesian measurements, T labels identify tracks, dashed trails are tentative, and solid trails are confirmed.
 - Tracking uses the original bistatic sensor specification, a two-dimensional constant-velocity state `[x;vx;y;vy]`, and JIPDA association. Tx/Rx coordinates are translated into the plane at physical altitude 10 m. Ground truth is never passed into the tracker. Velocity comes from measurement history, not Doppler-to-speed conversion.
-- Each worker job recreates the tracker and replays the accumulated lightweight range/AoA history. This produces deterministic sequential tracker updates without depending on worker affinity or serializing live tracker state between jobs. The session retains compact plots/measurements/track states rather than all raw CSI arrays.
+- Each frame job recreates the tracker and replays the accumulated lightweight range/AoA history. This produces deterministic sequential tracker updates without depending on worker affinity or serializing live tracker state between jobs. The session retains compact plots/measurements/track states rather than all raw CSI arrays.
 - If more clusters exist than **Max clusters / update**, the strongest by summed CFAR map amplitude are supplied to tracking; the readout reports total and supplied counts. Confirmation probability, association gate, and acceleration standard deviation control the tracker. These are tutorial tuning parameters, not validated performance specifications.
 - Cartesian measurement markers intersect the bistatic-range ellipse with the measured arrival ray in the known-height plane. Invalid intersections remain omitted/NaN. Cluster/track IDs do not identify UAV 1 or UAV 2; multipath and false detections can produce additional tracks. Early velocities and tentative tracks can be inaccurate.
 - **Detailed tables** shows frame-level CRC/EVM/payload/detection/cluster counts and the selected frame's track state and speed. **Export session** creates `isacTutorialSession` with settings, completed frame plots, truth, measurements, and track histories. The next lesson is the conclusion, not additional sensing algorithms.
