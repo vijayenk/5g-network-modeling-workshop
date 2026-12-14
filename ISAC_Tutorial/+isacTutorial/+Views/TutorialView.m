@@ -105,25 +105,42 @@ classdef TutorialView < handle
         ConclusionConfiguration
         ConclusionTakeaways
         ProcessPool
+        RootLayout
+        NavigationLayout
+        NavigationTitle
+        NavigationIntroduction
+        NavigationButtons
+        NavigationSelector
+        ControlsToggle
+        ResponsiveGrids cell = {}
+        ResponsivePanels cell = {}
+        UpdatingLayout logical = false
+        LastLayoutSize double = [NaN NaN]
+        LastControlsVisibility double = NaN
     end
 
     methods
-        function obj = TutorialView(vm)
+        function obj = TutorialView(vm,windowSize)
             arguments
                 vm (1,1) isacTutorial.ViewModels.ScenarioViewModel
+                windowSize (1,2) double {mustBeFinite,mustBePositive} = [1100 600]
             end
             obj.ViewModel = vm;
             screenSize = get(groot,'ScreenSize');
-            windowWidth = min(1420,screenSize(3)-80);
-            windowHeight = min(880,screenSize(4)-120);
+            % MATLAB Online's server screen can exceed the browser viewport.
+            windowWidth = min(windowSize(1),max(640,screenSize(3)-80));
+            windowHeight = min(windowSize(2),max(420,screenSize(4)-80));
             obj.UIFigure = uifigure('Name','ISAC and 5G tutorial', ...
-                'Position',[40 60 windowWidth windowHeight],'Visible','off', ...
+                'Position',[20 20 windowWidth windowHeight],'Visible','off', ...
+                'AutoResizeChildren','off', ...
                 'CloseRequestFcn',@(~,~) delete(obj));
             constructionCleanup = onCleanup(@() obj.cleanupConstruction());
             root = uigridlayout(obj.UIFigure,[3 1]);
+            obj.RootLayout = root;
             root.RowHeight = {76,'1x',32};
             root.Padding = [12 8 12 8];
             header = uigridlayout(root,[2 7]);
+            obj.NavigationLayout = header;
             header.Layout.Row = 1;
             header.ColumnWidth = {150,95,'1x','1x','1x','1x','1x'};
             header.RowSpacing = 6;
@@ -131,16 +148,30 @@ classdef TutorialView < handle
             label = uilabel(header,'Text','ISAC + 5G', ...
                 'FontSize',19,'FontWeight','bold');
             label.Layout.Row = [1 2]; label.Layout.Column = 1;
+            obj.NavigationTitle = label;
             button = uibutton(header,'Text','Introduction', ...
                 'ButtonPushedFcn',@(~,~) obj.openOverview());
-            button.Layout.Row = [1 2]; button.Layout.Column = 2;
+            button.Layout.Row = 1; button.Layout.Column = 2;
+            obj.NavigationIntroduction = button;
+            obj.ControlsToggle = uicheckbox(header,'Text','Controls', ...
+                'Value',windowWidth>=1050, ...
+                'Tooltip','Show or hide lesson controls to give the plots more space.', ...
+                'ValueChangedFcn',@(~,~) obj.resizeLayout());
+            obj.ControlsToggle.Layout.Row = 2; obj.ControlsToggle.Layout.Column = 2;
             names = {'Scenario','Channel','Waveform','Receiver','DM-RS', ...
                 'CSI','Sensing','CFAR','Tracks','Conclusion'};
             for k = 1:10
                 button = uibutton(header,'Text',sprintf('Step %d: %s',k,names{k}), ...
                     'ButtonPushedFcn',@(~,~) obj.openLesson(k));
                 button.Layout.Row = ceil(k/5); button.Layout.Column = mod(k-1,5)+3;
+                if k==1, obj.NavigationButtons = button; else, obj.NavigationButtons(k) = button; end
             end
+            items = cell(1,10);
+            for k = 1:10, items{k} = sprintf('%02d  %s',k,names{k}); end
+            obj.NavigationSelector = uidropdown(header,'Items',items,'Visible','off', ...
+                'Tooltip','Open any tutorial step.', ...
+                'ValueChangedFcn',@(~,~) obj.compactNavigationChanged());
+            obj.NavigationSelector.Layout.Row = 1; obj.NavigationSelector.Layout.Column = [3 6];
             obj.TabGroup = uitabgroup(root);
             obj.TabGroup.Layout.Row = 2;
             obj.OverviewTab = uitab(obj.TabGroup,'Title','Introduction');
@@ -272,6 +303,10 @@ classdef TutorialView < handle
             obj.renderTimeline();
             obj.renderConclusion();
             obj.updateStatus();
+            obj.initializeResponsiveLayout();
+            obj.UIFigure.SizeChangedFcn = @(~,~) obj.resizeLayout();
+            obj.TabGroup.SelectionChangedFcn = @(~,~) obj.syncCompactNavigation();
+            obj.resizeLayout();
             obj.TabGroup.SelectedTab = obj.OverviewTab;
             obj.UIFigure.Visible = 'on';
             clear constructionCleanup;
@@ -458,6 +493,104 @@ classdef TutorialView < handle
     end
 
     methods (Access = private)
+        function initializeResponsiveLayout(obj)
+            tabs = [obj.ScenarioTab obj.ChannelTab obj.WaveformTab obj.CommunicationTab ...
+                obj.DMRSTab obj.CSITab obj.SensingTab obj.DetectionTab obj.TimelineTab obj.ConclusionTab];
+            for n = 1:numel(tabs)
+                main = tabs(n).Children(1);
+                obj.ResponsiveGrids{n} = main;
+                children = main.Children;
+                for k = 1:numel(children)
+                    if isa(children(k),'matlab.ui.container.Panel')
+                        obj.ResponsivePanels{n} = children(k);
+                        break;
+                    end
+                end
+            end
+            % Tighter spacing preserves numeric toolbar controls at the
+            % smaller browser-friendly width without changing their values.
+            grids = findall(obj.UIFigure,'Type','uigridlayout');
+            for n = 1:numel(grids)
+                if isscalar(grids(n).RowHeight) && numel(grids(n).ColumnWidth)>2
+                    grids(n).ColumnSpacing = 6;
+                end
+            end
+        end
+
+        function resizeLayout(obj)
+            if obj.UpdatingLayout || isempty(obj.RootLayout) || ~isvalid(obj.UIFigure), return; end
+            position = obj.UIFigure.Position;
+            windowDimensions = position(3:4);
+            visible = double(obj.ControlsToggle.Value);
+            if isequal(windowDimensions,obj.LastLayoutSize) && visible==obj.LastControlsVisibility, return; end
+            obj.UpdatingLayout = true;
+            cleanup = onCleanup(@() obj.finishLayoutUpdate());
+            compact = position(3)<1050;
+            if compact
+                obj.RootLayout.RowHeight = {44,'1x',28};
+                obj.NavigationLayout.RowHeight = {'1x',0};
+                obj.NavigationLayout.ColumnWidth = {130,95,'1x','1x','1x','1x',95};
+                obj.NavigationTitle.Layout.Row = 1;
+                obj.ControlsToggle.Layout.Row = 1; obj.ControlsToggle.Layout.Column = 7;
+                obj.NavigationSelector.Visible = 'on';
+            else
+                obj.RootLayout.RowHeight = {76,'1x',28};
+                obj.NavigationLayout.RowHeight = {'1x','1x'};
+                obj.NavigationLayout.ColumnWidth = {150,95,'1x','1x','1x','1x','1x'};
+                obj.NavigationTitle.Layout.Row = [1 2];
+                obj.ControlsToggle.Layout.Row = 2; obj.ControlsToggle.Layout.Column = 2;
+                obj.NavigationSelector.Visible = 'off';
+            end
+            for n = 1:numel(obj.NavigationButtons)
+                obj.NavigationButtons(n).Visible = obj.onOff(~compact);
+            end
+            sidebarWidth = max(260,min(330,round(position(3)*0.27)));
+            headerHeight = 76; if compact, headerHeight = 44; end
+            lessonHeight = max(560,position(4)-headerHeight-136);
+            for n = 1:numel(obj.ResponsiveGrids)
+                main = obj.ResponsiveGrids{n}; panel = obj.ResponsivePanels{n};
+                main.Scrollable = 'on';
+                main.RowHeight = {lessonHeight};
+                if obj.ControlsToggle.Value
+                    plotWidth = max(760,position(3)-sidebarWidth-54);
+                    main.ColumnWidth = {sidebarWidth,plotWidth}; panel.Visible = 'on';
+                else
+                    panel.Visible = 'off';
+                    main.ColumnWidth = {0,max(760,position(3)-54)};
+                end
+            end
+            overview = obj.OverviewTab.Children(1);
+            overview.Scrollable = 'on';
+            overview.ColumnWidth = {max(960,position(3)-44)};
+            overview.RowHeight = {56,max(740,lessonHeight-66)};
+            children = overview.Children;
+            for n = 1:numel(children)
+                if isa(children(n),'matlab.ui.container.GridLayout')
+                    children(n).Scrollable = 'off';
+                end
+            end
+            obj.syncCompactNavigation();
+            obj.LastLayoutSize = windowDimensions; obj.LastControlsVisibility = visible;
+            clear cleanup;
+        end
+
+        function finishLayoutUpdate(obj)
+            obj.UpdatingLayout = false;
+        end
+
+        function compactNavigationChanged(obj)
+            selected = obj.NavigationSelector.Value;
+            obj.openLesson(str2double(selected(1:2)));
+        end
+
+        function syncCompactNavigation(obj)
+            if isempty(obj.NavigationSelector) || ~isvalid(obj.NavigationSelector), return; end
+            tabs = [obj.ScenarioTab obj.ChannelTab obj.WaveformTab obj.CommunicationTab ...
+                obj.DMRSTab obj.CSITab obj.SensingTab obj.DetectionTab obj.TimelineTab obj.ConclusionTab];
+            selected = find(tabs==obj.TabGroup.SelectedTab,1);
+            if ~isempty(selected), obj.NavigationSelector.Value = obj.NavigationSelector.Items{selected}; end
+        end
+
         function buildOverview(obj)
             obj.LessonTitles = {'Physical scenario setup','Channel setup', ...
                 '5G waveform setup','Communication first', ...

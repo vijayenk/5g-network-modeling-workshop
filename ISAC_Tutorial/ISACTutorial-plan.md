@@ -2,6 +2,22 @@
 
 ## Current delivery: conclusion and complete ten-step navigation
 
+### MATLAB Online layout update
+
+Enable native horizontal/vertical scrolling on each lesson's outer grid
+and on the Introduction. Keep minimum lesson dimensions of 760 pixels
+for plots and 560 pixels for height, with responsive growth on larger
+windows. Keep navigation fixed and preserve all simulation state.
+
+Open in a browser-friendly 1100 x 600 window, with optional caller-supplied
+size. Do not assume MATLAB's server ScreenSize matches the browser viewport.
+Use resize callbacks to switch to a compact step selector at narrower
+widths, reduce sidebar width, and allow controls to be hidden for larger
+plots. Preserve all tab controls and simulation state while changing only
+layout. Keep numeric toolbars compact and retain the existing scrollable
+control panels. Verify wide/compact navigation, resizing, control-panel
+visibility, and tab access without rerunning simulations.
+
 ### Step 10 delivery: summary and conclusion
 
 Complete the final lesson and Introduction link. Use a compact two-row

@@ -2,6 +2,20 @@
 
 Run `app = runISACTutorial;` from this example folder in MATLAB.
 
+The default window is **1100 × 600 pixels** to fit more comfortably in
+MATLAB Online. You can request a smaller initial size, for example
+`app = runISACTutorial([1000 580]);`. Resizing below 1050 pixels wide switches
+the header to a step dropdown; all ten lessons remain available. The
+**Controls** switch shows/hides the side panels to give plots more room.
+Smaller requested windows start with those panels hidden. Resizing or
+toggling panels preserves settings and simulation results.
+
+The Introduction and every lesson have **horizontal and vertical
+scrollbars** when content exceeds the visible area. Lesson content keeps
+a readable minimum size instead of squeezing plots and controls. The
+navigation header remains fixed while the lesson scrolls. Side panels
+and data tables retain their own scrolling where needed.
+
 The app includes the Introduction and all ten workflow tabs: Physical scenario, Channel setup, 5G waveform setup, Communication first, DM-RS with sensing limits, CSI exploration, sensing processing, CFAR/DBSCAN, frame-by-frame tracking, and Summary/conclusion. The Introduction lists the lessons with icons and short descriptions, without timings. It opens first when the app launches. The two-row header provides a readable shortcut for every step.
 
 ## Tutorial sequence
